@@ -1,0 +1,75 @@
+"""Конфигурация PERC BOT. Все значения читаются из .env / переменных окружения."""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+load_dotenv()  # .env из текущей папки тоже подхватим
+
+
+def _path(value: str) -> Path:
+    p = Path(value)
+    return p if p.is_absolute() else BASE_DIR / p
+
+
+def _parse_ids(raw: str) -> set[int]:
+    ids: set[int] = set()
+    for part in raw.replace(";", ",").replace(" ", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.add(int(part))
+        except ValueError:
+            logging.warning("ADMIN_IDS: «%s» не является числом и пропущено", part)
+    return ids
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except ValueError:
+        return float(default)
+
+
+TOKEN = os.getenv("BOT_TOKEN", "").strip()
+ADMIN_IDS: set[int] = _parse_ids(os.getenv("ADMIN_IDS", ""))
+
+CHANNEL = os.getenv("CHANNEL", "@moveperc").strip()
+CHAT = os.getenv("CHAT", "@percmlbbchat").strip()
+
+
+def tg_url(username: str) -> str:
+    return "https://t.me/" + username.lstrip("@")
+
+
+CHANNEL_URL = tg_url(CHANNEL)
+CHAT_URL = tg_url(CHAT)
+
+PROFILE_IMAGE = _path(os.getenv("PROFILE_IMAGE", "assets/profile.webp"))
+DB_PATH = _path(os.getenv("DB_PATH", "perc.sqlite3"))
+DATA_DIR = _path(os.getenv("DATA_DIR", "data"))
+FONT_PATH = _path(os.getenv("FONT_PATH", "assets/fonts/DejaVuSans-Bold.ttf"))
+
+CUSTOM_EMOJI_SET = os.getenv("CUSTOM_EMOJI_SET", "TgAndroidIcons").strip()
+CUSTOM_EMOJI_MAP_FILE = _path(os.getenv("CUSTOM_EMOJI_MAP_FILE", "emoji_ids.json"))
+PREMIUM_EMOJI = os.getenv("PREMIUM_EMOJI", "1").strip() not in ("0", "false", "no", "")
+
+# Награда пригласившему (₽) — начисляется один раз, когда приглашённый прошёл проверку подписок.
+REF_BONUS = _float("REF_BONUS", 10)
+MIN_TOPUP = _float("MIN_TOPUP", 50)
+MIN_WITHDRAW = _float("MIN_WITHDRAW", 100)
+MAX_AMOUNT = _float("MAX_AMOUNT", 1_000_000)
+# Текст с реквизитами для пополнения. Если пусто — реквизиты присылает администратор.
+PAYMENT_INFO = os.getenv("PAYMENT_INFO", "").replace("\\n", "\n").strip()
+
+TEAM_MAX_MEMBERS = int(_float("TEAM_MAX_MEMBERS", 7))
+TEAM_MIN_ROSTER = int(_float("TEAM_MIN_ROSTER", 5))
+SUB_CACHE_SECONDS = int(_float("SUB_CACHE_SECONDS", 60))
+
+PAGE_SIZE = 6

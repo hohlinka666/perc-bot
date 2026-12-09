@@ -56,7 +56,7 @@ def app_card(a) -> str:
         extra = f"\n{E('warn')} Причина: {esc(a['decline_reason'] or '—')}"
     if a["result_applied"]:
         extra += f"\n{E('trophy')} Итог внесён: <b>{esc(a['result'])}</b>" + (f", приз {money(a['prize_each'])} каждому" if a["prize_each"] else "")
-    return (f"{ui.head('note', f'ЗАЯВКА НА ТУРНИР #{a['id']}', kind)}\n"
+    return (f"{ui.head('note', 'ЗАЯВКА НА ТУРНИР #' + str(a['id']), kind)}\n"
             f"{E('trophy')} Турнир: <b>{esc(a['tour_title'])}</b> · {esc(a['tour_date'])}\n"
             f"{E('team')} Участник: <b>{esc(a['team_name'])}</b>\n"
             f"{E('crown')} Подал: {user_label(cap)}\n"
@@ -72,7 +72,7 @@ def team_card(t) -> str:
         extra = f"\n{E('link')} Чат: {esc(t['chat_link'])}\n{E('team')} Игроков: {services.team_member_count(t['id'])}/{config.TEAM_MAX_MEMBERS}"
     elif t["status"] == "declined":
         extra = f"\n{E('warn')} Причина: {esc(t['decline_reason'] or '—')}"
-    return (f"{ui.head('team', f'КОМАНДА #{t['id']}')}\n"
+    return (f"{ui.head('team', 'КОМАНДА #' + str(t['id']) + '')}\n"
             f"{E('team')} Название: <b>{esc(t['name'])}</b> [{esc(t['tag'] or '—')}]\n"
             f"{E('crown')} Капитан: {user_label(owner)}\n"
             f"{E('note')} {esc(t['description'])}\n"
@@ -82,7 +82,7 @@ def team_card(t) -> str:
 def pay_card(p) -> str:
     u = services.get_user(p["user_id"])
     kind = "ПОПОЛНЕНИЕ" if p["kind"] == "topup" else "ВЫВОД"
-    return (f"{ui.head('card', f'{kind} · ЗАЯВКА #{p['id']}')}\n"
+    return (f"{ui.head('card', str(kind) + ' · ЗАЯВКА #' + str(p['id']))}\n"
             f"{E('profile')} Пользователь: {user_label(u)}\n{E('money')} Сумма: <b>{money(p['amount'])}</b>\n"
             f"{E('note')} Данные: <code>{esc(p['details'])}</code>\n{E('clock')} Подана: {dt(p['created_at'])}\n"
             f"{E('pin')} Статус: {ui.status(p['status'])}" + (f"\n{E('info')} Комментарий: {esc(p['admin_note'])}" if p["admin_note"] else ""))
@@ -597,7 +597,7 @@ async def tours_list(call, state):
 def tour_admin_text(t) -> str:
     c = services.tournament_counts(t["id"])
     flags = (f"{'активен' if t['active'] else 'скрыт'} · регистрация {'открыта' if t['reg_open'] else 'закрыта'}" + (" · завершён" if t["finished"] else ""))
-    return (f"{ui.head('trophy', f'ТУРНИР #{t['id']}')}\n<b>{esc(t['title'])}</b>\n{E('calendar')} {esc(t['date_text'])} · {E('game')} {esc(t['format'])}\n"
+    return (f"{ui.head('trophy', 'ТУРНИР #' + str(t['id']))}\n<b>{esc(t['title'])}</b>\n{E('calendar')} {esc(t['date_text'])} · {E('game')} {esc(t['format'])}\n"
             f"{E('team')} Участники: {esc(t['slots'])} · {E('money')} Приз: {esc(t['prize'])}\n{E('pin')} Статус: <b>{flags}</b>\n"
             f"{E('note')} Заявок: одобрено <b>{c['approved']}</b>, на рассмотрении <b>{c['pending']}</b>")
 

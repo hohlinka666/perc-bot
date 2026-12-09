@@ -369,7 +369,7 @@ def app_text(a) -> str:
         extra += f"\n{E('trophy')} Итог: <b>{ {'win': 'победа', 'prize': 'призовое место', 'participated': 'участие'}.get(a['result'], a['result']) }</b>"
         if a["prize_each"]:
             extra += f" · приз {money(a['prize_each'])} каждому"
-    return (f"{ui.head('note', f'ЗАЯВКА #{a['id']}')}\n"
+    return (f"{ui.head('note', 'ЗАЯВКА #' + str(a['id']))}\n"
             f"{E('trophy')} Турнир: <b>{esc(a['tour_title'])}</b> · {esc(a['tour_date'])}\n"
             f"{E('team')} Участник: <b>{esc(a['team_name'])}</b>\n"
             f"{E('clock')} Подана: {dt(a['created_at'])}\n"

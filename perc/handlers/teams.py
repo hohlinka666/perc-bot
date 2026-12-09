@@ -378,7 +378,7 @@ async def team_send_request(call, state):
 
 
 def _request_card(req, applicant, team, prof_text: str) -> str:
-    return (f"{ui.head('fire', 'ЗАЯВКА В КОМАНДУ', f'#{req['id']}')}\n"
+    return (f"{ui.head('fire', 'ЗАЯВКА В КОМАНДУ', '#' + str(req['id']))}\n"
             f"{E('team')} Команда: <b>{team_title(team)}</b> · игроков {services.team_member_count(team['id'])}/{config.TEAM_MAX_MEMBERS}\n"
             f"{E('profile')} Игрок: {user_label(applicant)}\n"
             f"{E('rank')} Ранг PERC: <b>{esc(applicant['rank'])}</b> · турниров {applicant['tournaments']} · побед {applicant['wins']}\n\n"

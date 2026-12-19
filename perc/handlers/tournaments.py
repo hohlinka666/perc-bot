@@ -39,6 +39,7 @@ async def tournaments_list(call, state):
     rows_ = services.list_tournaments(True, PER, page * PER)
     nav = [[ui.B("Мои матчи", "t:matches", icon="sword"), ui.B("Мои заявки", "h:apps", icon="note")],
            [ui.home_btn()]]
+    duel_btn = [ui.B("1v1 · ежедневный турнир", "d:home", icon="sword", style="success")]
     if not rows_:
         return await ui.show(call, (
             f"{ui.head('trophy', 'ТУРНИРЫ')}\n"
@@ -47,7 +48,7 @@ async def tournaments_list(call, state):
             "• Новые турниры появляются в этом разделе сразу после анонса.\n"
             f"• Следите за анонсами в канале {esc(config.CHANNEL)} и обсуждайте с игроками в чате {esc(config.CHAT)}.\n"
             "• Пока можно создать команду или найти её — это понадобится для регистрации."),
-            [[ui.B("Команды", "tm:home", icon="team", style="primary")]] + nav)
+            [duel_btn, [ui.B("Команды", "tm:home", icon="team", style="primary")]] + nav)
     lines = []
     buttons = []
     for t in rows_:
@@ -60,7 +61,7 @@ async def tournaments_list(call, state):
         buttons.append(pg)
     text = (f"{ui.head('trophy', 'ТУРНИРЫ', f'Активных турниров: {total}')}\n\n" + "\n\n".join(lines) +
             f"\n\n{E('info')} Выберите турнир, чтобы увидеть правила, призы и подать заявку.")
-    await ui.show(call, text, buttons + nav)
+    await ui.show(call, text, [duel_btn] + buttons + nav)
 
 
 # ───────────────────────── карточка ─────────────────────────
@@ -125,6 +126,8 @@ def _check_can_join(uid: int, tid: int):
         raise services.ServiceError(ui_plain(line))
     mine = services.user_active_app(tid, uid)
     if mine:
+        if mine["status"] == "disqualified":
+            raise services.ServiceError("Вы дисквалифицированы с этого турнира — повторная заявка невозможна.")
         raise services.ServiceError(f"Вы уже участвуете в заявке #{mine['id']} на этот турнир — повторная заявка не нужна.")
     return t
 
@@ -156,25 +159,8 @@ async def join_choose(call, state):
 
 # ───────────────────────── заявка командой ─────────────────────────
 
-def roster_prompt(t, team, members, error: str | None = None) -> str:
-    sample = []
-    for m in members:
-        nick = m["game_nick"] or (m["full_name"] or "Ник")
-        lane = (m["lanes"] or "Золото").split(",")[0].strip() or "Золото"
-        sample.append(f"{nick} — {lane}")
-    while len(sample) < config.TEAM_MIN_ROSTER:
-        sample.append(f"Ник{len(sample) + 1} — {services.LANES[len(sample) % 5]}")
-    sample_txt = "\n".join(esc(s) for s in sample[:config.TEAM_MAX_MEMBERS])
-    err = f"\n\n{E('warn')} <b>Не получилось принять состав</b>\n{esc(error)}" if error else ""
-    return (
-        f"{ui.head('team', 'СОСТАВ КОМАНДЫ')}\n"
-        f"Турнир: <b>{esc(t['title'])}</b>\nКоманда: <b>{esc(team['name'])}</b>{err}\n\n"
-        f"{E('note')} Отправьте <b>одним сообщением</b> всех игроков — каждого с новой строки в формате "
-        f"<code>Игровой ник — линия</code>.\n"
-        f"Линии: {', '.join(services.LANES)}.\n"
-        f"Игроков: от {config.TEAM_MIN_ROSTER} до {config.TEAM_MAX_MEMBERS} (основа и запасные).\n\n"
-        f"{E('pin')} <b>Пример:</b>\n<code>{sample_txt}</code>"
-    )
+def _roster_lines(roster) -> str:
+    return "\n".join(f"{i}. <b>{esc(n)}</b> — {esc(l)}" for i, (n, l) in enumerate(roster, 1))
 
 
 @cb(r"^t:jteam:(\d+)$")
@@ -198,47 +184,24 @@ async def join_team(call, state):
             f"Вы состоите в команде <b>{esc(team['name'])}</b>, но командную заявку на турнир подаёт только её капитан. "
             "Попросите капитана зарегистрировать состав, либо подайте личную заявку."),
             [[ui.B("Участвовать одному", f"t:jsolo:{tid}", icon="profile")], [ui.back_btn(f"t:join:{tid}")]])
-    await state.set_state("t:roster")
-    await state.update_data(tid=tid)
-    await ui.show(call, roster_prompt(t, team, services.team_members(team["id"])),
-                  [[ui.cancel_btn(f"t:view:{tid}")]])
+    roster = services.auto_roster(team["id"])
+    warn = (f"\n\n{E('warn')} В команде {len(roster)} из {config.TEAM_MIN_ROSTER} игроков — заявку всё равно можно отправить, "
+            "решение примет администратор." if len(roster) < config.TEAM_MIN_ROSTER else "")
+    await ui.show(call, (
+        f"{ui.head('team', 'ЗАЯВКА КОМАНДЫ', 'Ничего вводить не нужно')}\n"
+        f"{E('trophy')} Турнир: <b>{esc(t['title'])}</b> · {esc(t['date_text'])}\n"
+        f"{E('team')} Команда: <b>{esc(team['name'])}</b> · капитан {uname(call.from_user.username)}\n\n"
+        f"{E('game')} <b>Состав (берётся из команды автоматически):</b>\n{_roster_lines(roster)}{warn}\n\n"
+        f"{E('info')} Состав подтягивается из анкет игроков. Изменить его можно в разделе «Моя команда» — до отправки заявки. "
+        "Саму заявку можно отозвать, пока она на рассмотрении."),
+        [[ui.B("Отправить заявку", f"t:cfm:team:{tid}", icon="ok", style="success")],
+         [ui.B("Моя команда", "tm:mine", icon="team"), ui.cancel_btn(f"t:view:{tid}")]])
 
 
-@msg("t:roster")
-async def roster_input(message, state):
-    data = await state.get_data()
-    tid = data.get("tid")
-    t = services.get_tournament(tid) if tid else None
-    team = services.user_team(message.from_user.id)
-    if not t or not team:
-        await state.clear()
-        raise services.ServiceError("Сценарий регистрации устарел. Откройте турнир заново.")
-    text = message.text or ""
-    try:
-        roster = services.parse_roster(text)
-    except services.ServiceError as exc:
-        return await ui.show(message, roster_prompt(t, team, services.team_members(team["id"]), str(exc)),
-                             [[ui.cancel_btn(f"t:view:{tid}")]])
-    await state.update_data(roster=text)
-    lines = "\n".join(f"{i}. <b>{esc(n)}</b> — {esc(l)}" for i, (n, l) in enumerate(roster, 1))
-    await ui.show(message, (
-        f"{ui.head('ok', 'ПРОВЕРЬТЕ ЗАЯВКУ')}\n"
-        f"Турнир: <b>{esc(t['title'])}</b>\nДата: <b>{esc(t['date_text'])}</b>\n"
-        f"Команда: <b>{esc(team['name'])}</b> · капитан {uname(message.from_user.username)}\n\n"
-        f"{E('team')} <b>Состав ({len(roster)}):</b>\n{lines}\n\n"
-        f"{E('info')} Если всё верно — отправьте заявку администратору. Изменить состав потом нельзя, "
-        "но заявку можно отозвать, пока она на рассмотрении."),
-        [[ui.B("Отправить заявку", "t:cfm:team", icon="ok", style="success")],
-         [ui.B("Ввести заново", f"t:jteam:{tid}", icon="edit"), ui.cancel_btn(f"t:view:{tid}")]])
-
-
-@cb(r"^t:cfm:team$", keep=True)
+@cb(r"^t:cfm:team:(\d+)$")
 async def confirm_team(call, state):
-    data = await state.get_data()
-    tid, roster = data.get("tid"), data.get("roster")
-    if not tid or not roster:
-        return await ui.alert(call, "Данные заявки устарели. Откройте турнир и начните регистрацию заново.")
-    aid = services.register_team(tid, call.from_user.id, roster)
+    tid = int(call.data.split(":")[3])
+    aid = services.register_team(tid, call.from_user.id)
     await state.clear()
     await _after_submit(call, aid)
 
@@ -365,6 +328,8 @@ def app_text(a) -> str:
         extra += f"\n{E('link')} Чат команды: {esc(a['team_chat'])}"
     if a["status"] == "declined":
         extra += f"\n{E('warn')} Причина: {esc(a['decline_reason'] or 'не указана администратором')}"
+    if a["status"] == "disqualified":
+        extra += f"\n{E('no')} Дисквалификация: {esc(a['dq_reason'] or 'причина не указана')}"
     if a["result"] and a["result_applied"]:
         extra += f"\n{E('trophy')} Итог: <b>{ {'win': 'победа', 'prize': 'призовое место', 'participated': 'участие'}.get(a['result'], a['result']) }</b>"
         if a["prize_each"]:

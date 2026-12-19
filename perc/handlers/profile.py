@@ -13,6 +13,8 @@ log = logging.getLogger("perc.profile")
 
 # ссылка на команду, открытая до прохождения проверки подписок: uid -> team_id
 _pending_team: dict[int, int] = {}
+# объявление о наборе, открытое по ссылке из чата до проверки подписок: uid -> post_id
+_pending_lfg: dict[int, int] = {}
 
 
 def menu_rows(uid: int):
@@ -21,10 +23,9 @@ def menu_rows(uid: int):
         [ui.B("Рейтинг", "r:home", icon="rating", style="primary"), ui.B("Баланс", "b:home", icon="card", style="primary")],
         [ui.B("Рефералы", "ref:home", icon="link", style="primary"), ui.B("История", "h:home:0", icon="history", style="primary")],
     ]
-    last = [ui.B("Поддержка", "s:home", icon="support", style="primary")]
+    rows.append([ui.B("Поддержка", "s:home", icon="support", style="primary"), ui.B("Отзывы", "rv:home", icon="star", style="primary")])
     if is_admin(uid):
-        last.append(ui.B("Админ-панель", "a:home", icon="admin", style="success"))
-    rows.append(last)
+        rows.append([ui.B("Админ-панель", "a:home", icon="admin", style="success")])
     return rows
 
 
@@ -80,6 +81,11 @@ async def _after_subscription(event) -> None:
                         f"{E('ok')} По вашей личной ссылке в PERC зарегистрировался и подтвердил подписки <b>{who}</b>.{bonus}\n\n"
                         f"Статистика и список приглашённых — в разделе «Рефералы».",
                         [[ui.B("Рефералы", "ref:home", icon="link", style="primary")]])
+    pid = _pending_lfg.pop(uid, None)
+    if pid:
+        from .lfg import show_post
+        if await show_post(event, pid, adopt=True):
+            return
     tid = _pending_team.pop(uid, None)
     if tid:
         from .teams import show_team_card
@@ -100,6 +106,8 @@ async def start(message, state):
             ref = int(payload[3:])
         elif payload.startswith("team") and payload[4:].isdigit():
             team_id = int(payload[4:])
+        elif payload.startswith("lfg") and payload[3:].isdigit():
+            _pending_lfg[uid] = int(payload[3:])
     _, is_new = services.upsert_user(uid, message.from_user.username, message.from_user.full_name, ref)
     if services.is_banned(uid):
         return await ui.show(message, f"{E('lock')} <b>Доступ ограничен</b>\n\nВаш аккаунт ограничен администрацией PERC. "

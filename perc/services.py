@@ -189,6 +189,9 @@ def transactions_count(uid: int) -> int:
     return scalar("SELECT COUNT(*) FROM transactions WHERE user_id=?", (uid,))
 
 
+TOPUP_OPEN = ("pending", "details", "paid")   # статусы незавершённой заявки на пополнение
+
+
 def create_payment_request(uid: int, kind: str, amount: float, details: str) -> int:
     if kind not in ("topup", "withdraw"):
         raise ServiceError("Неизвестный тип операции.")
@@ -198,10 +201,14 @@ def create_payment_request(uid: int, kind: str, amount: float, details: str) -> 
     if amount > config.MAX_AMOUNT:
         raise ServiceError("Сумма превышает допустимый максимум.")
     with tx() as c:
-        pending = c.execute("SELECT id FROM payment_requests WHERE user_id=? AND kind=? AND status='pending'",
-                            (uid, kind)).fetchone()
+        if kind == "topup":
+            pending = c.execute("SELECT id FROM payment_requests WHERE user_id=? AND kind='topup' AND status IN ('pending','details','paid')",
+                                (uid,)).fetchone()
+        else:
+            pending = c.execute("SELECT id FROM payment_requests WHERE user_id=? AND kind=? AND status='pending'",
+                                (uid, kind)).fetchone()
         if pending:
-            raise ServiceError(f"У вас уже есть необработанная заявка #{pending['id']}. Дождитесь решения администратора.")
+            raise ServiceError(f"У вас уже есть незавершённая заявка #{pending['id']}. Завершите или отмените её, чтобы создать новую.")
         cur = c.execute("""INSERT INTO payment_requests(user_id,kind,amount,details,created_at)
                            VALUES(?,?,?,?,?)""", (uid, kind, amount, details, now()))
         rid = cur.lastrowid
@@ -210,8 +217,90 @@ def create_payment_request(uid: int, kind: str, amount: float, details: str) -> 
         return rid
 
 
+def create_topup_request(uid: int, amount: float) -> int:
+    """Заявка на пополнение: сначала сумма, затем администратор (или бот через REQUISITES_WAIT) присылает реквизиты."""
+    return create_payment_request(uid, "topup", amount, "")
+
+
 def get_payment(rid: int):
     return row("SELECT * FROM payment_requests WHERE id=?", (rid,))
+
+
+def send_requisites(rid: int, text: str, by: str, admin_id: int | None = None):
+    """Реквизиты для оплаты. Срабатывает один раз: кто успел первым (админ или таймер), тот и отправил."""
+    text = (text or "").strip()
+    if len(text) < 5:
+        raise ServiceError("Реквизиты слишком короткие — напишите номер карты/счёта и получателя.")
+    if len(text) > 1500:
+        raise ServiceError("Реквизиты слишком длинные — максимум 1500 символов.")
+    who = f"{by}:{admin_id}" if admin_id else by
+    with tx() as c:
+        cur = c.execute("""UPDATE payment_requests SET status='details', requisites_text=?, requisites_at=?, requisites_by=?
+                           WHERE id=? AND kind='topup' AND status='pending'""", (text, now(), who, rid))
+        if cur.rowcount != 1:
+            p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+            if not p or p["kind"] != "topup":
+                raise ServiceError("Заявка не найдена.")
+            if p["status"] == "details" or p["status"] == "paid":
+                raise ServiceError(f"Реквизиты по заявке #{rid} уже отправлены.")
+            raise ServiceError(f"Заявка #{rid} уже обработана.")
+        return c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+
+
+def mark_topup_paid(rid: int, uid: int):
+    """Пользователь сообщает об оплате. Возвращает (заявка, впервые_ли). Повторное нажатие безопасно."""
+    with tx() as c:
+        p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+        if not p or p["user_id"] != uid or p["kind"] != "topup":
+            raise ServiceError("Заявка не найдена.")
+        if p["status"] == "paid":
+            return p, False
+        if p["status"] == "pending":
+            raise ServiceError("Реквизиты ещё не получены — подождите сообщения с реквизитами.")
+        if p["status"] != "details":
+            raise ServiceError(f"Заявка #{rid} уже обработана.")
+        c.execute("UPDATE payment_requests SET status='paid', paid_at=? WHERE id=? AND status='details'", (now(), rid))
+        return c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone(), True
+
+
+def save_topup_proof(rid: int, uid: int, text: str | None, file_id: str | None):
+    with tx() as c:
+        p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+        if not p or p["user_id"] != uid or p["kind"] != "topup" or p["status"] != "paid":
+            raise ServiceError("Заявка не найдена или уже обработана.")
+        c.execute("UPDATE payment_requests SET proof_text=COALESCE(?,proof_text), proof_file=COALESCE(?,proof_file) WHERE id=?",
+                  ((text or "")[:500] or None, file_id, rid))
+        return c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+
+
+def cancel_topup(rid: int, uid: int):
+    with tx() as c:
+        p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+        if not p or p["user_id"] != uid or p["kind"] != "topup":
+            raise ServiceError("Заявка не найдена.")
+        if p["status"] == "paid":
+            raise ServiceError("Вы уже отметили оплату — заявку проверяет администратор. Если нужна отмена, напишите в поддержку.")
+        if p["status"] not in ("pending", "details"):
+            raise ServiceError(f"Заявка #{rid} уже обработана.")
+        c.execute("UPDATE payment_requests SET status='cancelled', admin_note='Отменена пользователем', decided_at=? WHERE id=?",
+                  (now(), rid))
+        return c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+
+
+def due_topups(now_dt=None, wait: int | None = None):
+    """Заявки, по которым администратор не прислал реквизиты за отведённое время."""
+    from datetime import datetime, timedelta
+    wait = config.REQUISITES_WAIT if wait is None else wait
+    cutoff = ((now_dt or datetime.now()) - timedelta(seconds=wait)).isoformat(timespec="seconds")
+    return rows("""SELECT * FROM payment_requests WHERE kind='topup' AND status='pending' AND created_at<=?
+                   ORDER BY id""", (cutoff,))
+
+
+def mark_sla_alerted(rid: int) -> bool:
+    """True, если пометка поставлена впервые (чтобы предупредить админов о пустом пуле один раз)."""
+    with tx() as c:
+        cur = c.execute("UPDATE payment_requests SET sla_alerted=1 WHERE id=? AND sla_alerted=0", (rid,))
+        return cur.rowcount == 1
 
 
 def resolve_payment(rid: int, admin_id: int, approve: bool, note: str = ""):
@@ -219,16 +308,78 @@ def resolve_payment(rid: int, admin_id: int, approve: bool, note: str = ""):
         p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
         if not p:
             raise ServiceError("Заявка не найдена.")
-        cur = c.execute("""UPDATE payment_requests SET status=?, admin_note=?, decided_at=?, decided_by=?
-                           WHERE id=? AND status='pending'""",
-                        ("approved" if approve else "declined", note, now(), admin_id, rid))
+        allowed = TOPUP_OPEN if p["kind"] == "topup" else ("pending",)
+        if p["status"] not in allowed:
+            raise ServiceError(f"Заявка #{rid} уже обработана.")
+        marks = ",".join("?" * len(allowed))
+        cur = c.execute(f"""UPDATE payment_requests SET status=?, admin_note=?, decided_at=?, decided_by=?
+                            WHERE id=? AND status IN ({marks})""",
+                        ("approved" if approve else "declined", note, now(), admin_id, rid, *allowed))
         if cur.rowcount != 1:
             raise ServiceError(f"Заявка #{rid} уже обработана.")
         if p["kind"] == "topup" and approve:
-            _adjust(c, p["user_id"], p["amount"], "topup", f"Пополнение по заявке #{rid}", ref=f"pay:{rid}")
+            # ref уникален для пополнений (частичный индекс) — второе зачисление по той же заявке невозможно
+            try:
+                _adjust(c, p["user_id"], p["amount"], "topup", f"Пополнение по заявке #{rid}", ref=f"pay:{rid}")
+            except sqlite3.IntegrityError:
+                raise ServiceError(f"По заявке #{rid} пополнение уже зачислено.")
         elif p["kind"] == "withdraw" and not approve:
             _adjust(c, p["user_id"], p["amount"], "refund", f"Возврат по отклонённой заявке на вывод #{rid}", ref=f"pay:{rid}")
         return c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
+
+
+# ───────────────────────── настройки и пул реквизитов ─────────────────────────
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    r = row("SELECT value FROM settings WHERE key=?", (key,))
+    return default if r is None else r["value"]
+
+
+def set_setting(key: str, value: str) -> None:
+    execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+
+
+def add_requisite(title: str, text: str) -> int:
+    title, text = (title or "").strip(), (text or "").strip()
+    if not 2 <= len(title) <= 40:
+        raise ServiceError("Название — от 2 до 40 символов (например, «Сбер Иван»).")
+    if not 5 <= len(text) <= 1500:
+        raise ServiceError("Текст реквизитов — от 5 до 1500 символов.")
+    return execute("INSERT INTO requisites(title,text,active,created_at) VALUES(?,?,1,?)", (title, text, now()))
+
+
+def list_requisites(only_active: bool = False):
+    return rows("SELECT * FROM requisites" + (" WHERE active=1" if only_active else "") + " ORDER BY id")
+
+
+def get_requisite(rid: int):
+    return row("SELECT * FROM requisites WHERE id=?", (rid,))
+
+
+def toggle_requisite(rid: int) -> bool:
+    with tx() as c:
+        r = c.execute("SELECT active FROM requisites WHERE id=?", (rid,)).fetchone()
+        if not r:
+            raise ServiceError("Реквизиты не найдены.")
+        c.execute("UPDATE requisites SET active=? WHERE id=?", (0 if r["active"] else 1, rid))
+        return not r["active"]
+
+
+def delete_requisite(rid: int) -> None:
+    execute("DELETE FROM requisites WHERE id=?", (rid,))
+
+
+def pick_requisite():
+    """Случайные реквизиты из активных; если пул пуст — запасной текст PAYMENT_INFO из .env. (текст, id) или None."""
+    import random
+    pool = list_requisites(True)
+    if pool:
+        r = random.choice(pool)
+        execute("UPDATE requisites SET used=used+1 WHERE id=?", (r["id"],))
+        return r["text"], r["id"]
+    if config.PAYMENT_INFO:
+        return config.PAYMENT_INFO, None
+    return None
 
 
 # ───────────────────────── команды ─────────────────────────
@@ -601,13 +752,24 @@ def parse_roster(text: str) -> list[tuple[str, str]]:
 
 def _user_in_active_app(c: sqlite3.Connection, tid: int, uid: int):
     return c.execute("""SELECT a.id, a.status, a.team_name FROM applications a
-                        WHERE a.tournament_id=? AND a.status IN ('pending','approved')
+                        WHERE a.tournament_id=? AND a.status IN ('pending','approved','disqualified')
                           AND (a.user_id=? OR a.id IN (SELECT app_id FROM application_members WHERE user_id=?))""",
                      (tid, uid, uid)).fetchone()
 
 
-def register_team(tid: int, uid: int, roster_text: str) -> int:
-    roster = parse_roster(roster_text)
+def auto_roster(team_id: int) -> list[tuple[str, str]]:
+    """Состав для заявки берём из команды: ник из анкеты (или имя в Telegram) и первая линия из анкеты."""
+    out: list[tuple[str, str]] = []
+    for m in team_members(team_id):
+        nick = (m["game_nick"] or m["full_name"] or f"ID{m['user_id']}").strip()
+        lane = ((m["lanes"] or "").split(",")[0].strip()) or "—"
+        out.append((nick, lane))
+    return out
+
+
+def register_team(tid: int, uid: int, roster_text: str | None = None) -> int:
+    """Командная заявка. Без roster_text состав берётся из команды автоматически — вводить ничего не нужно."""
+    roster = parse_roster(roster_text) if roster_text else None
     with tx() as c:
         _check_open(c, tid)
         team = c.execute("""SELECT t.* FROM team_members m JOIN teams t ON t.id=m.team_id
@@ -623,6 +785,8 @@ def register_team(tid: int, uid: int, roster_text: str) -> int:
             if clash:
                 who = "Вы" if m == uid else f"Игрок команды (ID {m})"
                 raise ServiceError(f"{who} уже участвует в заявке #{clash['id']} на этот турнир.")
+        if roster is None:
+            roster = auto_roster(team["id"])
         roster_str = "\n".join(f"{n} — {l}" for n, l in roster)
         name = f"{team['name']} [{team['tag']}]" if team["tag"] else team["name"]
         cur = c.execute("""INSERT INTO applications(tournament_id,user_id,team_name,roster,status,created_at,kind,team_id)
@@ -641,6 +805,8 @@ def register_solo(tid: int, uid: int, nick: str, lane: str, rank_text: str) -> i
         _check_open(c, tid)
         clash = _user_in_active_app(c, tid, uid)
         if clash:
+            if clash["status"] == "disqualified":
+                raise ServiceError(f"Вы дисквалифицированы с этого турнира (заявка #{clash['id']}).")
             raise ServiceError(f"Вы уже участвуете в заявке #{clash['id']} на этот турнир.")
         cur = c.execute("""INSERT INTO applications(tournament_id,user_id,team_name,roster,status,created_at,kind,nick,lane,rank_text)
                            VALUES(?,?,?,?,'pending',?,'solo',?,?,?)""",
@@ -657,9 +823,11 @@ def get_application(aid: int):
 
 
 def resolve_application(aid: int, approve: bool, admin_id: int, link: str | None = None, reason: str = ""):
-    """Одобрение возможно только вместе со ссылкой на чат (её вводит администратор)."""
+    """Одобрение: у команды с готовым чатом ссылка берётся из команды, иначе её вводит администратор."""
     if approve:
-        link = validate_chat_link(link or "")
+        if not (link or "").strip():
+            link = application_default_link(aid) or ""
+        link = validate_chat_link(link)
     with tx() as c:
         a = c.execute("SELECT * FROM applications WHERE id=?", (aid,)).fetchone()
         if not a:
@@ -678,6 +846,30 @@ def resolve_application(aid: int, approve: bool, admin_id: int, link: str | None
         else:
             c.execute("UPDATE applications SET status='declined', decline_reason=?, decided_at=?, decided_by=? WHERE id=?",
                       (reason, now(), admin_id, aid))
+    return get_application(aid)
+
+
+def application_default_link(aid: int) -> str | None:
+    """Ссылка на чат уже созданной команды (если заявка командная и чат у команды задан)."""
+    r = row("""SELECT t.chat_link FROM applications a JOIN teams t ON t.id=a.team_id
+               WHERE a.id=? AND a.team_id IS NOT NULL AND t.chat_link IS NOT NULL AND t.chat_link<>''""", (aid,))
+    return r["chat_link"] if r else None
+
+
+def disqualify_application(aid: int, admin_id: int, reason: str = ""):
+    """Дисквалификация заявки (всех игроков состава). Возможна до внесения итогов."""
+    with tx() as c:
+        a = c.execute("SELECT * FROM applications WHERE id=?", (aid,)).fetchone()
+        if not a:
+            raise ServiceError("Заявка не найдена.")
+        if a["status"] == "disqualified":
+            raise ServiceError(f"Заявка #{aid} уже дисквалифицирована.")
+        if a["status"] not in ("pending", "approved"):
+            raise ServiceError(f"Дисквалифицировать можно только активную заявку (сейчас: {a['status']}).")
+        if a["result_applied"]:
+            raise ServiceError("Итог по заявке уже внесён — дисквалификация невозможна.")
+        c.execute("UPDATE applications SET status='disqualified', dq_reason=?, dq_at=?, decided_by=? WHERE id=?",
+                  ((reason or "")[:300], now(), admin_id, aid))
     return get_application(aid)
 
 
@@ -914,7 +1106,7 @@ def admin_counters() -> dict[str, int]:
     return {
         "apps": scalar("SELECT COUNT(*) FROM applications WHERE status='pending'"),
         "teams": scalar("SELECT COUNT(*) FROM teams WHERE status='pending'"),
-        "pay": scalar("SELECT COUNT(*) FROM payment_requests WHERE status='pending'"),
+        "pay": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')"),
         "tickets": scalar("SELECT COUNT(*) FROM tickets WHERE status='open'"),
     }
 
@@ -937,7 +1129,7 @@ def admin_stats() -> dict[str, Any]:
         "topups": scalar("SELECT COALESCE(SUM(amount),0) FROM payment_requests WHERE kind='topup' AND status='approved'", default=0.0),
         "withdrawn": scalar("SELECT COALESCE(SUM(amount),0) FROM payment_requests WHERE kind='withdraw' AND status='approved'", default=0.0),
         "referrals": scalar("SELECT COALESCE(SUM(referrals),0) FROM users"),
-        "pay_pending": scalar("SELECT COUNT(*) FROM payment_requests WHERE status='pending'"),
+        "pay_pending": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')"),
         "tickets_open": scalar("SELECT COUNT(*) FROM tickets WHERE status='open'"),
     }
 
@@ -981,6 +1173,16 @@ def list_payments_admin(status: str, limit: int, offset: int):
                    WHERE p.status=? ORDER BY p.id DESC LIMIT ? OFFSET ?""", (status, limit, offset))
 
 
+def list_payments_open(limit: int, offset: int):
+    """Платежи, требующие действия администратора: ждут реквизитов, оплату или вывод."""
+    return rows("""SELECT p.*, u.full_name, u.username FROM payment_requests p LEFT JOIN users u ON u.user_id=p.user_id
+                   WHERE p.status IN ('pending','paid') ORDER BY p.id DESC LIMIT ? OFFSET ?""", (limit, offset))
+
+
+def count_payments_open() -> int:
+    return scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')")
+
+
 def count_payments_admin(status: str) -> int:
     return scalar("SELECT COUNT(*) FROM payment_requests WHERE status=?", (status,))
 
@@ -1016,6 +1218,6 @@ def forget_admin_msgs(kind: str, ref_id: int) -> None:
 def user_active_app(tid: int, uid: int):
     """Актуальная (ожидающая/одобренная) заявка пользователя на турнир — личная или командная."""
     return row("""SELECT a.* FROM applications a
-                  WHERE a.tournament_id=? AND a.status IN ('pending','approved')
+                  WHERE a.tournament_id=? AND a.status IN ('pending','approved','disqualified')
                     AND (a.user_id=? OR a.id IN (SELECT app_id FROM application_members WHERE user_id=?))
                   ORDER BY a.id DESC""", (tid, uid, uid))

@@ -125,6 +125,32 @@ CREATE TABLE IF NOT EXISTS admin_msgs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ref_id INTEGER,
   chat_id INTEGER, message_id INTEGER
 );
+CREATE TABLE IF NOT EXISTS settings(
+  key TEXT PRIMARY KEY, value TEXT
+);
+CREATE TABLE IF NOT EXISTS requisites(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, text TEXT, active INTEGER DEFAULT 1,
+  used INTEGER DEFAULT 0, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS duels(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT UNIQUE, status TEXT DEFAULT 'active',
+  fee REAL, prize REAL, slots INTEGER, open_time TEXT, close_time TEXT,
+  reg_override TEXT, winner_id INTEGER, created_at TEXT, finished_at TEXT,
+  notified_close INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS duel_entries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, duel_id INTEGER, user_id INTEGER, nick TEXT, lane TEXT,
+  status TEXT DEFAULT 'paid', fee REAL, dq_reason TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS lfg_posts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, team_id INTEGER, author_id INTEGER, title TEXT,
+  positions TEXT, requirements TEXT, status TEXT DEFAULT 'published',
+  chat_message_id INTEGER, created_at TEXT, closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS reviews(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, anonymous INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'pending', chat_message_id INTEGER, error TEXT, created_at TEXT
+);
 """
 
 # Колонки, которые добавляются к уже существующим таблицам (старые данные не трогаются).
@@ -136,11 +162,15 @@ NEW_COLUMNS: dict[str, dict[str, str]] = {
         "last_seen": "TEXT",
     },
     "tournaments": {"reg_open": "INTEGER DEFAULT 1", "finished": "INTEGER DEFAULT 0"},
+    "payment_requests": {
+        "requisites_text": "TEXT", "requisites_at": "TEXT", "requisites_by": "TEXT",
+        "paid_at": "TEXT", "proof_text": "TEXT", "proof_file": "TEXT", "sla_alerted": "INTEGER DEFAULT 0",
+    },
     "applications": {
         "kind": "TEXT DEFAULT 'team'", "team_id": "INTEGER", "decline_reason": "TEXT",
         "decided_at": "TEXT", "decided_by": "INTEGER", "result": "TEXT DEFAULT ''",
         "place": "INTEGER", "prize_each": "REAL DEFAULT 0", "result_applied": "INTEGER DEFAULT 0",
-        "nick": "TEXT", "lane": "TEXT", "rank_text": "TEXT",
+        "nick": "TEXT", "lane": "TEXT", "rank_text": "TEXT", "dq_reason": "TEXT", "dq_at": "TEXT",
     },
     "teams": {
         "tag": "TEXT", "wins": "INTEGER DEFAULT 0", "tournaments": "INTEGER DEFAULT 0",
@@ -157,6 +187,12 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_team_req_pending ON team_requests(team_id, user_id) WHERE status='pending'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_app_members ON application_members(app_id, user_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_pay_pending ON payment_requests(user_id, kind) WHERE status='pending'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_pay_topup_open ON payment_requests(user_id) "
+    "WHERE kind='topup' AND status IN ('pending','details','paid')",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_topup_ref ON transactions(ref) WHERE kind='topup'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_duel_entry ON duel_entries(duel_id, user_id) WHERE status IN ('paid','dq')",
+    "CREATE INDEX IF NOT EXISTS ix_duel_entries ON duel_entries(duel_id, status)",
+    "CREATE INDEX IF NOT EXISTS ix_lfg_team ON lfg_posts(team_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_events_user ON events(user_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_tx_user ON transactions(user_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_apps_user ON applications(user_id, id)",

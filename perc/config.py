@@ -72,4 +72,17 @@ TEAM_MAX_MEMBERS = int(_float("TEAM_MAX_MEMBERS", 7))
 TEAM_MIN_ROSTER = int(_float("TEAM_MIN_ROSTER", 5))
 SUB_CACHE_SECONDS = int(_float("SUB_CACHE_SECONDS", 60))
 
+# Чат отзывов: сюда бот автоматически публикует отзывы (бот должен быть администратором).
+REVIEWS_CHAT = os.getenv("REVIEWS_CHAT", "@percreviews").strip()
+
+# Ежедневный турнир 1v1 (значения по умолчанию; администратор может менять их в панели).
+DUEL_FEE = _float("DUEL_FEE", 99)
+DUEL_PRIZE = _float("DUEL_PRIZE", 800)
+DUEL_SLOTS = int(_float("DUEL_SLOTS", 8))
+DUEL_OPEN = os.getenv("DUEL_OPEN", "17:00").strip()     # время МСК
+DUEL_CLOSE = os.getenv("DUEL_CLOSE", "19:00").strip()   # время МСК
+
+# Сколько секунд администратор может ответить реквизитами, прежде чем бот выдаст случайные из пула.
+REQUISITES_WAIT = int(_float("REQUISITES_WAIT", 300))
+
 PAGE_SIZE = 6

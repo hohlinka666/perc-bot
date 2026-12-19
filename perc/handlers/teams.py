@@ -501,7 +501,7 @@ async def my_team(call, state):
         rows.append([ui.B(f"Заявки игроков ({pending})", f"tm:rqs:{tid}", icon="note", style="primary")])
         rows.append([ui.B("Набор: закрыть" if team["recruitment"] else "Набор: открыть", f"tm:recruit:{tid}", icon="lock" if team["recruitment"] else "ok"),
                      ui.B("Пригласительная ссылка", f"tm:link:{tid}", icon="link")])
-        rows.append([ui.B("Подать заявку на турнир", "t:list:0", icon="trophy", style="primary")])
+        rows.append([ui.B("Поиск игроков", "lfg:home", icon="megaphone", style="primary"), ui.B("Заявка на турнир", "t:list:0", icon="trophy", style="primary")])
         rows.append([ui.B("Распустить команду", f"tm:dis:{tid}", icon="trash", style="danger")])
     else:
         rows.append([ui.B("Покинуть команду", f"tm:lv:{tid}", icon="door", style="danger")])

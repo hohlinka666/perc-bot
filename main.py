@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from perc import app, config, db, emoji, routing
+from perc import app, config, db, emoji, routing, scheduler
 
 
 async def main() -> None:
@@ -53,7 +53,11 @@ async def main() -> None:
             log.warning("Не удалось задать команды админу %s: %s", admin, exc)
 
     log.info("PERC BOT @%s запущен", me.username)
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    job = asyncio.create_task(scheduler.run())
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        job.cancel()
 
 
 if __name__ == "__main__":

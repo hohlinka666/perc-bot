@@ -118,7 +118,7 @@ def pager(prefix: str, page: int, total: int, per_page: int) -> list[B]:
 # ───────────────────────── оформление текста ─────────────────────────
 
 def head(icon: str, title: str, hint: str | None = None) -> str:
-    s = f"{E('violet')} <b>PERC</b>  ·  {E(icon)} <b>{title}</b>\n{SEP}"
+    s = f"{E(icon)} <b>{title}</b>\n{SEP}"
     if hint:
         s += f"\n<i>{hint}</i>"
     return s
@@ -197,6 +197,20 @@ async def notify(user_id: int, text: str, rows: Rows | None = None):
     except Exception as exc:  # noqa: BLE001
         log.warning("Не удалось отправить уведомление %s: %s", user_id, exc)
         return None
+
+
+async def edit_card(chat_id: int, message_id: int, text: str, rows: Rows | None = None) -> bool:
+    """Обновить чужую карточку (например, у другого администратора). Ошибки не критичны."""
+    async def go(plain: bool):
+        return await app.bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=_txt(text, plain),
+                                               reply_markup=render(rows, icons=not plain), parse_mode="HTML")
+    try:
+        await _try(go)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        if not _not_modified(exc):
+            log.info("Не удалось обновить карточку %s/%s: %s", chat_id, message_id, exc)
+        return False
 
 
 async def _delete(chat_id: int, message_id: int | None) -> None:
@@ -315,6 +329,10 @@ _STATUS = {
     "open": ("clock", "ожидает ответа"),
     "closed": ("ok", "закрыто"),
     "disbanded": ("trash", "распущена"),
+    "disqualified": ("no", "дисквалифицирована"),
+    "details": ("card", "реквизиты отправлены"),
+    "paid": ("clock", "оплата на проверке"),
+    "expired": ("minus", "истекла"),
 }
 
 

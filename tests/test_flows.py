@@ -203,17 +203,12 @@ def test_tournament_flow_results_and_ratings(world):
         assert "Регистрация открыта" in plain(w.text(A))
         await w.press(A, "t:rules:1")
         assert "честная игра" in plain(w.text(A))
-        # командная заявка: неполный состав -> ошибка, остаёмся в сценарии
+        # командная заявка: состав берётся из команды автоматически, вводить ничего не нужно
         await w.press(A, "t:join:1")
         await w.press(A, "t:jteam:1")
-        await w.say(A, "Alice — золото\nBob — мид")
-        assert "минимум 5" in plain(w.text(A))
-        assert await w.state(A).get_state() == "t:roster"
-        await w.say(A, "Alice — золото\nBob — мид\nCarl — лес\nDan — опыт\nEve — whatever")
-        assert "линия «whatever» не распознана" in plain(w.text(A))
-        await w.say(A, "Alice — золото\nBob — мид\nCarl — лес\nDan — опыт\nEve — роум")
-        assert "ПРОВЕРЬТЕ ЗАЯВКУ" in plain(w.text(A))
-        await w.press(A, "t:cfm:team")
+        assert "берётся из команды автоматически" in plain(w.text(A))
+        assert "В команде 1 из 5" in plain(w.text(A))
+        await w.press(A, "t:cfm:team:1")
         assert "ЗАЯВКА ОТПРАВЛЕНА" in plain(w.text(A))
         card = w.last(ADMIN)
         assert "ЗАЯВКА НА ТУРНИР #1" in plain(card.text)
@@ -233,14 +228,16 @@ def test_tournament_flow_results_and_ratings(world):
         await w.say(ADMIN, "Нужен полный состав")
         assert services.get_application(2)["status"] == "declined"
         assert "Нужен полный состав" in plain(w.last(B).text)
-        # одобрение командной заявки: ссылка обязательна
+        # одобрение командной заявки: у команды уже есть чат — бот сам отправляет его капитану
         await w.press(ADMIN, "a:aok:1", card)
-        await w.say(ADMIN, "not a link")
-        assert services.get_application(1)["status"] == "pending"
-        await w.say(ADMIN, "https://t.me/+WinterCupChat")
         assert services.get_application(1)["status"] == "approved"
         note = w.last(A)
-        assert "ЗАЯВКА ОДОБРЕНА" in plain(note.text) and "https://t.me/+WinterCupChat" in plain(note.text)
+        assert "ЗАЯВКА ОДОБРЕНА" in plain(note.text) and "https://t.me/nwchat" in plain(note.text)
+        # соло-заявка без чата команды: одобрить без ссылки нельзя
+        aid = services.register_solo(1, B, "BobNick", "Мид", "Мифик")
+        with pytest.raises(services.ServiceError):
+            services.resolve_application(aid, True, ADMIN, link="not a link")
+        assert services.get_application(aid)["status"] == "pending"
         # внесение результата: победа + 500 ₽ каждому
         await w.press(ADMIN, "a:res:1:win", card)
         await w.say(ADMIN, "500")

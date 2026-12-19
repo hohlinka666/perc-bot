@@ -54,6 +54,8 @@ def app_card(a) -> str:
         extra = f"\n{E('link')} Чат: {esc(a['team_chat'])}"
     elif a["status"] == "declined":
         extra = f"\n{E('warn')} Причина: {esc(a['decline_reason'] or '—')}"
+    elif a["status"] == "disqualified":
+        extra = f"\n{E('no')} Дисквалифицирована: {esc(a['dq_reason'] or 'причина не указана')}"
     if a["result_applied"]:
         extra += f"\n{E('trophy')} Итог внесён: <b>{esc(a['result'])}</b>" + (f", приз {money(a['prize_each'])} каждому" if a["prize_each"] else "")
     return (f"{ui.head('note', 'ЗАЯВКА НА ТУРНИР #' + str(a['id']), kind)}\n"
@@ -82,10 +84,41 @@ def team_card(t) -> str:
 def pay_card(p) -> str:
     u = services.get_user(p["user_id"])
     kind = "ПОПОЛНЕНИЕ" if p["kind"] == "topup" else "ВЫВОД"
-    return (f"{ui.head('card', str(kind) + ' · ЗАЯВКА #' + str(p['id']))}\n"
-            f"{E('profile')} Пользователь: {user_label(u)}\n{E('money')} Сумма: <b>{money(p['amount'])}</b>\n"
-            f"{E('note')} Данные: <code>{esc(p['details'])}</code>\n{E('clock')} Подана: {dt(p['created_at'])}\n"
-            f"{E('pin')} Статус: {ui.status(p['status'])}" + (f"\n{E('info')} Комментарий: {esc(p['admin_note'])}" if p["admin_note"] else ""))
+    lines = [f"{ui.head('card', str(kind) + ' · ЗАЯВКА #' + str(p['id']))}",
+             f"{E('profile')} Пользователь: {user_label(u)}", f"{E('money')} Сумма: <b>{money(p['amount'])}</b>"]
+    if p["kind"] == "withdraw":
+        lines.append(f"{E('note')} Реквизиты для выплаты: <code>{esc(p['details'])}</code>")
+    else:
+        if p["requisites_text"]:
+            by = "выдал бот из пула" if (p["requisites_by"] or "").startswith("auto") else "отправил администратор"
+            lines.append(f"{E('card')} Реквизиты ({by}, {dt(p['requisites_at'])}):\n<code>{esc(p['requisites_text'])}</code>")
+        elif p["status"] == "pending":
+            mins = max(1, round(config.REQUISITES_WAIT / 60))
+            lines.append(f"{E('clock')} Отправьте реквизиты в течение <b>{mins} мин.</b> — иначе бот сам выдаст случайные из пула.")
+        if p["paid_at"]:
+            lines.append(f"{E('ok')} Пользователь отметил оплату: {dt(p['paid_at'])}")
+        if p["proof_text"]:
+            lines.append(f"{E('note')} Комментарий: {esc(p['proof_text'])}")
+        if p["proof_file"]:
+            lines.append(f"{E('note')} Чек приложен — он отправлен отдельным сообщением")
+    lines.append(f"{E('clock')} Подана: {dt(p['created_at'])}")
+    lines.append(f"{E('pin')} Статус: {ui.status(p['status'])}" + (f"\n{E('info')} Комментарий: {esc(p['admin_note'])}" if p["admin_note"] else ""))
+    return "\n".join(lines)
+
+
+def _pay_rows(p) -> list:
+    rows = []
+    if p["kind"] == "topup":
+        if p["status"] == "pending":
+            rows.append([ui.B("Отправить реквизиты", f"a:rsend:{p['id']}", icon="card", style="success"),
+                         ui.B("Отклонить", f"a:prn:{p['id']}", icon="no", style="danger")])
+        elif p["status"] in ("details", "paid"):
+            rows.append([ui.B("Подтвердить оплату", f"a:pry:{p['id']}", icon="ok", style="success"),
+                         ui.B("Отклонить", f"a:prn:{p['id']}", icon="no", style="danger")])
+    elif p["status"] == "pending":
+        rows.append([ui.B("Подтвердить", f"a:pry:{p['id']}", icon="ok", style="success"), ui.B("Отклонить", f"a:prn:{p['id']}", icon="no", style="danger")])
+    rows.append([ui.B("Написать пользователю", f"a:msg:{p['user_id']}", icon="mail")])
+    return rows
 
 
 def _app_rows(a):
@@ -95,14 +128,17 @@ def _app_rows(a):
     if a["status"] == "approved" and not a["result_applied"]:
         rows.append([ui.B("Победа", f"a:res:{a['id']}:win", icon="trophy", style="success"), ui.B("Призёр", f"a:res:{a['id']}:prize", icon="medal", style="primary")])
         rows.append([ui.B("Участие без места", f"a:res:{a['id']}:part", icon="game")])
+    if a["status"] in ("pending", "approved") and not a["result_applied"]:
+        rows.append([ui.B("Дисквалифицировать", f"a:adq:{a['id']}", icon="no", style="danger")])
     rows.append([ui.B("Профиль подавшего", f"a:user:{a['user_id']}", icon="profile"), ui.B("Написать", f"a:msg:{a['user_id']}", icon="mail")])
     return rows
 
 
 async def notify_new_application(aid: int) -> None:
     a = services.get_application(aid)
-    await notify_admins("app", aid, app_card(a) + f"\n\n{E('info')} При одобрении бот попросит ссылку на чат и отправит её капитану.",
-                        _app_rows(a))
+    hint = ("При одобрении у команды уже есть чат — бот сразу отправит его капитану, ссылку вводить не нужно."
+            if services.application_default_link(aid) else "При одобрении бот попросит ссылку на чат и отправит её игроку.")
+    await notify_admins("app", aid, app_card(a) + f"\n\n{E('info')} {hint}", _app_rows(a))
 
 
 async def notify_new_team(tid: int) -> None:
@@ -114,17 +150,40 @@ async def notify_new_team(tid: int) -> None:
 
 async def notify_new_payment(pid: int) -> None:
     p = services.get_payment(pid)
-    await notify_admins("pay", pid, pay_card(p), [
-        [ui.B("Подтвердить", f"a:pry:{pid}", icon="ok", style="success"), ui.B("Отклонить", f"a:prn:{pid}", icon="no", style="danger")],
-        [ui.B("Написать пользователю", f"a:msg:{p['user_id']}", icon="mail")]])
+    await notify_admins("pay", pid, pay_card(p), _pay_rows(p))
+
+
+async def refresh_pay_cards(pid: int, alert: bool = False, final: str | None = None) -> None:
+    """Обновляет карточки платежа у всех админов. alert=True — дополнительно присылает свежую карточку (с уведомлением)."""
+    p = services.get_payment(pid)
+    if final:
+        return await sync_admin_cards("pay", pid, final)
+    text, rows = pay_card(p), _pay_rows(p)
+    for m in services.admin_msgs("pay", pid):
+        await ui.edit_card(m["chat_id"], m["message_id"], text, rows)
+    if alert:
+        await notify_admins("pay", pid, text, rows)
+
+
+async def send_proof_to_admins(p) -> None:
+    u = services.get_user(p["user_id"])
+    caption = (f"{ui.head('note', 'ЧЕК · ЗАЯВКА #' + str(p['id']))}\n{user_label(u)}\n{E('money')} Сумма: <b>{money(p['amount'])}</b>"
+               + (f"\n{E('note')} {esc(p['proof_text'])}" if p["proof_text"] else ""))
+    rows = [[ui.B("Открыть заявку", f"a:pr:{p['id']}", icon="card", style="primary")]]
+    for admin in config.ADMIN_IDS:
+        try:
+            await ui.send(admin, caption, rows, photo=p["proof_file"] or None)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def notify_ticket(tid: int, text: str, is_new: bool) -> None:
     t = services.get_ticket(tid)
     await notify_admins("ticket", tid, (
         f"{ui.head('support', f'ОБРАЩЕНИЕ #{tid}', 'новое' if is_new else 'новое сообщение')}\n"
-        f"{E('profile')} {user_label(services.get_user(t['user_id']))}\n\n{esc(text)}"),
-        [[ui.B("Ответить", f"a:tkr:{tid}", icon="mail", style="success"), ui.B("Закрыть", f"a:tkc:{tid}", icon="ok")]])
+        f"{E('profile')} Автор: {user_label(services.get_user(t['user_id']))}\n\n{esc(text)}"),
+        [[ui.B("Ответить", f"a:tkr:{tid}", icon="mail", style="success"), ui.B("Закрыть", f"a:tkc:{tid}", icon="ok")],
+         [ui.B("Профиль автора", f"a:user:{t['user_id']}", icon="profile"), ui.B("Вся переписка", f"a:tk:{tid}", icon="chat")]])
 
 
 # ───────────────────────── главное меню админа ─────────────────────────
@@ -145,15 +204,24 @@ async def admin_cmd(message, state):
 
 
 async def _admin_home(event) -> None:
+    from .. import duels, lfg, reviews
     c = services.admin_counters()
     inbox = c["apps"] + c["teams"] + c["pay"]
+    d = duels.ensure_today()
+    duel_line = (f"{E('sword')} 1v1 сегодня: <b>{duels.seats_taken(d['id'])}/{d['slots']}</b> · {duels.phase_label(d)}" if d
+                 else f"{E('sword')} 1v1: ежедневные турниры отключены")
+    failed = reviews.count_reviews("failed")
     await ui.show(event, (
         f"{ui.head('admin', 'АДМИН-ПАНЕЛЬ')}\n"
         f"{E('bell')} Ожидают решения: заявки на турниры <b>{c['apps']}</b> · команды <b>{c['teams']}</b> · платежи <b>{c['pay']}</b>\n"
-        f"{E('support')} Обращений без ответа: <b>{c['tickets']}</b>\n\nВыберите раздел:"),
+        f"{E('support')} Обращений без ответа: <b>{c['tickets']}</b>\n{duel_line}\n"
+        f"{E('megaphone')} Объявлений о наборе: <b>{lfg.count_posts('published')}</b>" + (f" · отзывов не доставлено: <b>{failed}</b>" if failed else "") +
+        "\n\nВыберите раздел:"),
         [[ui.B("Входящие" + _badge(inbox), "a:inbox", icon="bell", style="primary"), ui.B("Турниры", "a:tours:0", icon="trophy", style="primary")],
-         [ui.B("Команды", "a:teams:approved:0", icon="team", style="primary"), ui.B("Пользователи", "a:users:0", icon="profile", style="primary")],
-         [ui.B("Баланс", "a:bal", icon="card", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
+         [ui.B("Турнир 1v1", "a:duels", icon="sword", style="primary"), ui.B("Команды", "a:teams:approved:0", icon="team", style="primary")],
+         [ui.B("Пользователи", "a:users:0", icon="profile", style="primary"), ui.B("Баланс", "a:bal", icon="card", style="primary")],
+         [ui.B("Реквизиты", "a:req", icon="wallet", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
+         [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
          [ui.home_btn("Профиль")]])
 
@@ -220,34 +288,9 @@ async def _link_prompt(event, state, st: str, data: dict, title: str, card: str,
     await ui.show(event, f"{card}\n\n{ui.head('link', title)}\n{hint}", [[cancel(back)]])
 
 
-@cb(r"^a:aok:(\d+)$", admin=True)
-async def app_approve_start(call, state):
-    aid = int(call.data.split(":")[2])
-    a = services.get_application(aid)
-    if not a or a["status"] != "pending":
-        return await ui.alert(call, "Эта заявка уже обработана другим администратором.")
-    await _link_prompt(call, state, "adm:app_link", {"aid": aid}, "ССЫЛКА НА ЧАТ — ОБЯЗАТЕЛЬНО",
-                       app_card(a),
-                       f"{E('note')} Для одобрения отправьте <b>ссылку на чат команды</b> (например, <code>https://t.me/+AbCd…</code>). "
-                       "Без ссылки заявку одобрить нельзя. Бот сразу отправит её капитану.", f"a:app:{aid}")
-
-
-@msg("adm:app_link", admin=True)
-async def app_approve_link(message, state):
-    aid = (await state.get_data()).get("aid")
-    a = services.get_application(aid) if aid else None
-    if not a:
-        await state.clear()
-        raise services.ServiceError("Сценарий устарел. Откройте заявку заново.")
-    try:
-        a = services.resolve_application(aid, True, message.from_user.id, link=message.text or "")
-    except services.ServiceError as exc:
-        if "уже обработана" in str(exc) or "Лимит" in str(exc):
-            await state.clear()
-            raise
-        return await ui.show(message, f"{app_card(a)}\n\n{ui.head('link', 'ССЫЛКА НА ЧАТ — ОБЯЗАТЕЛЬНО')}\n{E('warn')} {esc(exc)}",
-                             [[cancel(f'a:app:{aid}')]])
-    await state.clear()
+async def _approve_apply(event, aid: int, link_text: str | None) -> None:
+    """Одобряет заявку: у команды с готовым чатом ссылка подставляется автоматически, иначе берётся введённая вручную."""
+    a = services.resolve_application(aid, True, event.from_user.id, link=link_text)
     link = a["team_chat"]
     services.log_event(a["user_id"], "application", f"Заявка #{aid} одобрена", f"Турнир «{a['tour_title']}». Чат: {link}")
     await ui.notify(a["user_id"], (
@@ -258,9 +301,71 @@ async def app_approve_link(message, state):
         "2. Соберите состав и будьте онлайн к началу турнира.\n3. Следите за уведомлениями бота: матчи и итоги придут сюда."),
         [[ui.B("Открыть чат команды", url=link, icon="chat", style="success")],
          [ui.B("Моя заявка", f"t:app:{aid}", icon="note", style="primary"), ui.home_btn("Меню")]])
-    await sync_admin_cards("app", aid, f"{E('ok')} Заявка #{aid} одобрена администратором {message.from_user.full_name}.")
-    await ui.show(message, f"{ui.head('ok', 'ЗАЯВКА ОДОБРЕНА')}\nЗаявка <b>#{aid}</b> одобрена, ссылка отправлена игроку.\n{E('link')} {esc(link)}",
+    await sync_admin_cards("app", aid, f"{E('ok')} Заявка #{aid} одобрена администратором {event.from_user.full_name}.", skip=_me(event))
+    await ui.show(event, f"{ui.head('ok', 'ЗАЯВКА ОДОБРЕНА')}\nЗаявка <b>#{aid}</b> одобрена, ссылка отправлена игроку.\n{E('link')} {esc(link)}",
                   [[ui.B("К очереди заявок", "a:apps:0", icon="note", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
+
+
+@cb(r"^a:aok:(\d+)$", admin=True)
+async def app_approve_start(call, state):
+    aid = int(call.data.split(":")[2])
+    a = services.get_application(aid)
+    if not a or a["status"] != "pending":
+        return await ui.alert(call, "Эта заявка уже обработана другим администратором.")
+    if services.application_default_link(aid):
+        return await _approve_apply(call, aid, None)      # у команды уже есть чат — ссылку не спрашиваем
+    await _link_prompt(call, state, "adm:app_link", {"aid": aid}, "ССЫЛКА НА ЧАТ — ОБЯЗАТЕЛЬНО",
+                       app_card(a),
+                       f"{E('note')} Для одобрения отправьте <b>ссылку на чат</b> (например, <code>https://t.me/+AbCd…</code>). "
+                       "Без ссылки заявку одобрить нельзя. Бот сразу отправит её игроку.", f"a:app:{aid}")
+
+
+@msg("adm:app_link", admin=True)
+async def app_approve_link(message, state):
+    aid = (await state.get_data()).get("aid")
+    a = services.get_application(aid) if aid else None
+    if not a:
+        await state.clear()
+        raise services.ServiceError("Сценарий устарел. Откройте заявку заново.")
+    try:
+        await _approve_apply(message, aid, message.text or "")
+    except services.ServiceError as exc:
+        if "уже обработана" in str(exc) or "Лимит" in str(exc):
+            await state.clear()
+            raise
+        return await ui.show(message, f"{app_card(a)}\n\n{ui.head('link', 'ССЫЛКА НА ЧАТ — ОБЯЗАТЕЛЬНО')}\n{E('warn')} {esc(exc)}",
+                             [[cancel(f'a:app:{aid}')]])
+    await state.clear()
+
+
+@cb(r"^a:adq:(\d+)$", admin=True)
+async def app_dq_start(call, state):
+    aid = int(call.data.split(":")[2])
+    a = services.get_application(aid)
+    if not a or a["status"] not in ("pending", "approved") or a["result_applied"]:
+        return await ui.alert(call, "Дисквалифицировать можно только активную заявку без внесённого итога.")
+    await _link_prompt(call, state, "adm:app_dq", {"aid": aid}, "ДИСКВАЛИФИКАЦИЯ", app_card(a),
+                       f"{E('warn')} Заявка и <b>все игроки состава</b> будут дисквалифицированы, они получат уведомление. "
+                       "Напишите причину (или «-» без причины).", f"a:app:{aid}")
+
+
+@msg("adm:app_dq", admin=True)
+async def app_dq_apply(message, state):
+    aid = (await state.get_data()).get("aid")
+    reason = (message.text or "").strip()
+    reason = "" if reason == "-" else reason[:300]
+    a = services.disqualify_application(aid, message.from_user.id, reason)
+    await state.clear()
+    players = services.application_participants(aid) or [a["user_id"]]
+    for uid in dict.fromkeys(players):
+        services.log_event(uid, "application", f"Дисквалификация · «{a['tour_title']}»", reason or "Причина не указана.")
+        await ui.notify(uid, (
+            f"{ui.head('no', 'ДИСКВАЛИФИКАЦИЯ')}\n{E('trophy')} Турнир: <b>{esc(a['tour_title'])}</b>\n{E('team')} Участник: <b>{esc(a['team_name'])}</b>\n"
+            f"{E('warn')} Причина: {esc(reason or 'не указана')}\n\n{E('info')} Если вы считаете, что это ошибка, — напишите в поддержку."),
+            [[ui.B("Поддержка", "s:home", icon="support", style="primary"), ui.home_btn("Меню")]])
+    await sync_admin_cards("app", aid, f"{E('no')} Заявка #{aid} дисквалифицирована администратором {message.from_user.full_name}.")
+    await ui.show(message, f"{ui.head('no', 'ДИСКВАЛИФИЦИРОВАНО')}\nЗаявка <b>#{aid}</b> дисквалифицирована, уведомлено игроков: {len(set(players))}.",
+                  [[ui.B("К заявке", f"a:app:{aid}", icon="note", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
 
 @cb(r"^a:ano:(\d+)$", admin=True)
@@ -496,12 +601,15 @@ async def team_disband_do(call, state):
 @cb(r"^a:pay:(\d+)$", admin=True)
 async def pay_list(call, state):
     page = int(call.data.split(":")[2])
-    total = services.count_payments_admin("pending")
+    total = services.count_payments_open()
     page = max(0, min(page, max(0, (total - 1) // PER)))
-    items = services.list_payments_admin("pending", PER, page * PER)
+    items = services.list_payments_open(PER, page * PER)
     if not items:
         return await ui.show(call, f"{ui.head('card', 'ПЛАТЕЖИ')}\n{E('ok')} Необработанных заявок на пополнение и вывод нет.", [[ui.back_btn("a:inbox", "Входящие")]])
-    rows = [[ui.B(f"#{p['id']} · {'пополнение' if p['kind'] == 'topup' else 'вывод'} · {p['amount']:g} ₽ · {p['full_name']}"[:56], f"a:pr:{p['id']}", icon="card", style="primary")] for p in items]
+    def _lbl(p):
+        what = ("реквизиты" if p["status"] == "pending" else "оплачено") if p["kind"] == "topup" else "вывод"
+        return f"#{p['id']} · {what} · {p['amount']:g} ₽ · {p['full_name']}"[:56]
+    rows = [[ui.B(_lbl(p), f"a:pr:{p['id']}", icon="card", style="primary")] for p in items]
     pg = ui.pager("a:pay", page, total, PER)
     if pg:
         rows.append(pg)
@@ -514,10 +622,7 @@ async def pay_view(call, state):
     p = services.get_payment(int(call.data.split(":")[2]))
     if not p:
         return await ui.alert(call, "Заявка не найдена.")
-    rows = []
-    if p["status"] == "pending":
-        rows.append([ui.B("Подтвердить", f"a:pry:{p['id']}", icon="ok", style="success"), ui.B("Отклонить", f"a:prn:{p['id']}", icon="no", style="danger")])
-    rows.append([ui.B("Написать пользователю", f"a:msg:{p['user_id']}", icon="mail")])
+    rows = _pay_rows(p)
     rows.append([ui.back_btn("a:pay:0", "К списку")])
     await ui.show(call, pay_card(p), rows)
 
@@ -525,7 +630,7 @@ async def pay_view(call, state):
 @cb(r"^a:pry:(\d+)$", admin=True)
 async def pay_approve_ask(call, state):
     p = services.get_payment(int(call.data.split(":")[2]))
-    if not p or p["status"] != "pending":
+    if not p or p["status"] not in (services.TOPUP_OPEN if p["kind"] == "topup" else ("pending",)):
         return await ui.alert(call, "Эта заявка уже обработана.")
     action = "зачислит" if p["kind"] == "topup" else "отметит выплаченной"
     await ui.show(call, f"{pay_card(p)}\n\n{E('warn')} Подтвердить? Бот {action} <b>{money(p['amount'])}</b>."
@@ -551,7 +656,7 @@ async def pay_approve_do(call, state):
 async def pay_decline_start(call, state):
     pid = int(call.data.split(":")[2])
     p = services.get_payment(pid)
-    if not p or p["status"] != "pending":
+    if not p or p["status"] not in (services.TOPUP_OPEN if p["kind"] == "topup" else ("pending",)):
         return await ui.alert(call, "Эта заявка уже обработана.")
     await _link_prompt(call, state, "adm:pay_reason", {"pid": pid}, "ПРИЧИНА ОТКЛОНЕНИЯ", pay_card(p),
                        f"{E('note')} Напишите причину для пользователя (или «-»)." + (" Зарезервированная сумма вернётся на баланс." if p["kind"] == "withdraw" else ""),

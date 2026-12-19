@@ -117,6 +117,13 @@ class FakeBot:
     async def get_sticker_set(self, name):
         return SimpleNamespace(stickers=[])
 
+    async def get_file(self, file_id):
+        return SimpleNamespace(file_path=file_id)
+
+    async def download_file(self, file_path, destination=None, **kw):
+        import shutil
+        shutil.copy(file_path, destination)
+
     async def download(self, *a, **k):
         return None
 

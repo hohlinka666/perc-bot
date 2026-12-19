@@ -68,6 +68,9 @@ MIN_WITHDRAW = _float("MIN_WITHDRAW", 100)
 STARS_RATE = _float("STARS_RATE", 1.0)
 STARS_MIN = int(_float("STARS_MIN", 10))
 STARS_MAX = int(_float("STARS_MAX", 50000))
+# Ежедневная резервная копия базы админам в Telegram (час по Москве). Вручную — командой /backup.
+BACKUP_AUTO = os.getenv("BACKUP_AUTO", "1").strip() not in ("0", "false", "no", "")
+BACKUP_HOUR = int(_float("BACKUP_HOUR", 4))
 MAX_AMOUNT = _float("MAX_AMOUNT", 1_000_000)
 # Текст с реквизитами для пополнения. Если пусто — реквизиты присылает администратор.
 PAYMENT_INFO = os.getenv("PAYMENT_INFO", "").replace("\\n", "\n").strip()

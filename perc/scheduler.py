@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from . import config, duels, services, ui
+from . import backup, config, duels, services, ui
 from .emoji import E
 from .util import esc
 
@@ -62,7 +62,7 @@ async def run() -> None:
     """Бесконечный цикл; ошибка одной задачи не останавливает остальные."""
     log.info("Планировщик запущен (проверка каждые %s с)", TICK_SECONDS)
     while True:
-        for job in (topup_timer, duel_notices):
+        for job in (topup_timer, duel_notices, backup.daily_backup):
             try:
                 await job()
             except asyncio.CancelledError:

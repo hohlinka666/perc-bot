@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 
-from .. import roulette, services, ui
+from .. import config, roulette, services, ui
 from ..emoji import E
 from ..routing import cb, msg
 from ..util import dt, esc, money, user_label
@@ -18,9 +19,10 @@ SYMBOLS = ["💎", "🔥", "⭐", "🎁", "💰", "🎯"]
 STATUS_ICON = {"miss": "minus", "need_id": "warn", "pending": "clock", "issued": "ok", "declined": "no"}
 
 
-def _odds_lines() -> str:
-    return "\n".join(f"{E('diamond') if p['diamonds'] else E('minus')} {esc(p['label'])} — <b>{roulette.pct(p['chance'])}</b>"
-                     for p in sorted(roulette.with_chances(), key=lambda x: -x["diamonds"]))
+def _prizes_line() -> str:
+    """Игрок видит только размеры возможных призов — без шансов."""
+    amounts = [d for d in roulette.prize_amounts() if d > 0]
+    return " · ".join(f"<b>{d}</b>" for d in amounts) + " 💎"
 
 
 def _claim_rows(uid: int) -> list:
@@ -29,6 +31,10 @@ def _claim_rows(uid: int) -> list:
 
 
 # ───────────────────────── экран игрока ─────────────────────────
+
+def _payout_note() -> str:
+    return f"{E('warn')} Вывод алмазов проводится <b>от {config.ROULETTE_MIN_PAYOUT} 💎</b>."
+
 
 def _claim_rows(uid: int) -> list:
     n, total = roulette.unclaimed_total(uid)
@@ -69,16 +75,17 @@ async def _home(event) -> None:
                    + " · ".join(f"×{n} — {money(roulette.pack_price(n))}" for n in roulette.PACKS))
     rows += _claim_rows(uid)
     rows.append([ui.B("Мои прокрутки", "rl:my", icon="history", style="primary"), ui.B("Баланс", "b:home", icon="card")])
-    rows.append([ui.home_btn()])
+    rows.append([ui.back_btn("cs:home", "Казино"), ui.home_btn("Меню")])
     await ui.show(event, (
         f"{ui.head('diamond', 'РУЛЕТКА · АЛМАЗЫ', 'Mobile Legends')}\n"
         f"{E('gift')} Одна бесплатная прокрутка в сутки, дальше — докрутка пакетами ×1, ×5 и ×10. Алмазы приходят прямо в игру.\n\n"
         f"{status}\n\n"
-        f"{E('chart')} <b>Шансы (одинаковые для всех прокруток)</b>\n{_odds_lines()}\n\n"
+        f"{E('chart')} <b>Можно выиграть алмазов</b>\n{_prizes_line()}\n\n"
         f"{E('info')} <b>Как получить приз</b>\n"
         "1. Выиграли — пришлите Game ID и Server ID из профиля Mobile Legends один раз: он применится ко всем вашим призам.\n"
         "2. Администратор пополнит аккаунт и отметит приз выданным — вам придёт уведомление.\n"
-        "3. Один игровой аккаунт нельзя оформить на двух разных игроков в течение суток."), rows)
+        "3. Один игровой аккаунт нельзя оформить на двух разных игроков в течение суток.\n\n"
+        f"{_payout_note()}"), rows)
 
 
 @cb(r"^rl:home$")
@@ -119,7 +126,7 @@ async def _animate(call) -> None:
 
 
 def _after_rows() -> list:
-    return [[ui.B("Крутить ещё / к рулетке", "rl:home", icon="diamond", style="primary")], [ui.home_btn()]]
+    return [[ui.B("Крутить ещё / к рулетке", "rl:home", icon="diamond", style="primary")], [ui.back_btn("cs:home", "Казино"), ui.home_btn("Меню")]]
 
 
 async def _show_result(call, spins, header: str) -> None:
@@ -138,7 +145,8 @@ async def _show_result(call, spins, header: str) -> None:
     rows = [[ui.B(f"Получить {total} 💎 · указать ID", "rl:claim", icon="gift", style="success")]] + _after_rows()
     await ui.show(call, (f"{ui.head('diamond', 'ВЫИГРЫШ!')}\n\n<b>💎  💎  💎</b>\n\n{won}\n\n"
                          f"{E('info')} Чтобы получить приз, пришлите <b>Game ID</b> и <b>Server ID</b> из профиля игры "
-                         "(аватар → профиль, рядом с ником).\nПример: <code>123456789 (1234)</code>"), rows)
+                         "(аватар → профиль, рядом с ником).\nПример: <code>123456789 (1234)</code>\n\n"
+                         f"{_payout_note()}"), rows)
 
 
 @cb(r"^rl:spin$")
@@ -194,7 +202,7 @@ async def rl_claim(call, state):
     await ui.show(call, (f"{ui.head('gift', title)}\n"
                          f"{E('note')} Пришлите <b>Game ID</b> и <b>Server ID</b> одним сообщением — они применятся ко всем вашим призам ({n} шт.).\n"
                          f"Пример: <code>123456789 (1234)</code>{note}\n\n"
-                         f"{E('info')} Проверьте цифры внимательно — по ним администратор пополнит ваш аккаунт."),
+                         f"{E('info')} Проверьте цифры внимательно — по ним администратор пополнит ваш аккаунт.\n{_payout_note()}"),
                   [[ui.cancel_btn("rl:home")]])
 
 
@@ -248,16 +256,18 @@ async def adm_home(call, state):
     on = roulette.is_enabled()
     budget = roulette.daily_budget()
     ev = roulette.expected_diamonds()
+    ev_p = roulette.expected_diamonds(kind="paid")
     left = roulette.fund_left()
     fund = "без ограничения" if left is None else f"осталось <b>{left}</b> из <b>{budget}</b> 💎"
     rows = [
         [ui.B("Заявки на выдачу" + (f" ({st['pending']})" if st["pending"] else ""), "a:rlq:pending:0", icon="gift", style="success")],
-        [ui.B("Призы и шансы", "a:rlp", icon="edit", style="primary"), ui.B("Цена докрутки", "a:rlc", icon="card", style="primary")],
+        [ui.B("Шанс победы", "a:rlw", icon="chart", style="primary"), ui.B("Призы", "a:rlp", icon="edit", style="primary")],
+        [ui.B("Цена докрутки", "a:rlc", icon="card", style="primary"), ui.B("Шанс игроку", "a:cu", icon="profile", style="primary")],
         [ui.B("Дневной бюджет", "a:rlb", icon="money", style="primary"),
          ui.B("Ждут ID" + (f" ({st['need_id']})" if st["need_id"] else ""), "a:rlq:need_id:0", icon="clock")],
         [ui.B("Выдано", "a:rlq:issued:0", icon="ok"), ui.B("Отклонено", "a:rlq:declined:0", icon="no")],
         [ui.B("Выключить рулетку" if on else "Включить рулетку", "a:rlt", icon="lock" if on else "ok", style="danger" if on else "success")],
-        [ui.back_btn(ADM_HOME, "Админ-панель")],
+        [ui.back_btn("a:cs", "Казино")],
     ]
     await ui.show(call, (
         f"{ui.head('diamond', 'РУЛЕТКА · АДМИНКА')}\n"
@@ -265,9 +275,10 @@ async def adm_home(call, state):
         f"{E('chart')} Сегодня: прокруток <b>{st['spins_today']}</b> (платных <b>{st['paid_today']}</b>), выигрышей <b>{st['wins_today']}</b>, "
         f"алмазов выпало <b>{st['diamonds_today']}</b>\n"
         f"{E('money')} Выручка с докруток: сегодня <b>{money(st['revenue_today'])}</b> · всего <b>{money(st['revenue_total'])}</b>\n"
+        f"{E('chart')} Шанс победы: ежедневная <b>{roulette.pct(roulette.win_chance('free'))}</b> · платная <b>{roulette.pct(roulette.win_chance('paid'))}</b> (игрокам не показывается)\n"
         f"{E('card')} Цена докрутки: <b>{money(roulette.price())}</b> за прокрутку (пакеты ×1 / ×5 / ×10)\n"
         f"{E('gift')} Фонд бесплатных прокруток: {fund}\n"
-        f"{E('info')} Среднее на прокрутку (по таблице): <b>{ev:.2f}</b> 💎 — сравните со стоимостью этих алмазов в рублях: она должна быть ниже цены докрутки\n"
+        f"{E('info')} Среднее на прокрутку: ежедневная <b>{ev:.2f}</b> 💎 · платная <b>{ev_p:.2f}</b> 💎 — сравните со стоимостью этих алмазов в рублях: она должна быть ниже цены докрутки\n"
         f"{E('ok')} Выдано за всё время: <b>{st['issued_total']}</b> 💎 · прокруток всего: <b>{st['spins_total']}</b>"), rows)
 
 
@@ -278,18 +289,67 @@ async def adm_toggle(call, state):
     await adm_home(call, state)
 
 
+KIND_TITLE = {"free": "ЕЖЕДНЕВНАЯ РУЛЕТКА", "paid": "ПЛАТНАЯ РУЛЕТКА"}
+
+
+@cb(r"^a:rlw$", admin=True)
+async def adm_win_home(call, state):
+    await state.clear()
+    f, p = roulette.win_chance("free"), roulette.win_chance("paid")
+    await ui.show(call, (f"{ui.head('chart', 'ШАНС ПОБЕДЫ')}\n"
+                         f"Для игрока рулетка одна, а для вас — две части с разными шансами:\n"
+                         f"{E('gift')} Ежедневная (бесплатная): <b>{roulette.pct(f)}</b> · среднее <b>{roulette.expected_diamonds(kind='free'):.2f}</b> 💎 за прокрутку\n"
+                         f"{E('card')} Платная (докрутка): <b>{roulette.pct(p)}</b> · среднее <b>{roulette.expected_diamonds(kind='paid'):.2f}</b> 💎 за прокрутку\n\n"
+                         f"{E('info')} Платная обычно щедрее бесплатной. Шанс конкретному игроку задаётся в «Казино → Шанс игроку»."),
+                  [[ui.B("Ежедневная", "a:rlw:free", icon="gift", style="primary"), ui.B("Платная", "a:rlw:paid", icon="card", style="primary")],
+                   [ui.back_btn("a:rl", "Рулетка")]])
+
+
+@cb(r"^a:rlw:(free|paid)$", admin=True)
+async def adm_win(call, state):
+    kind = call.data.split(":")[2]
+    await state.set_state("adm:rl_win")
+    await state.update_data(kind=kind)
+    ev = roulette.expected_diamonds(kind=kind)
+    await ui.show(call, (f"{ui.head('chart', 'ШАНС: ' + KIND_TITLE[kind])}\n"
+                         f"Сейчас: <b>{roulette.pct(roulette.win_chance(kind))}</b> — вероятность выиграть хоть какой-то приз за одну прокрутку "
+                         f"(в остальных случаях «не повезло»).\n"
+                         f"{E('money')} Среднее на прокрутку: <b>{ev:.2f}</b> 💎\n\n"
+                         f"{E('note')} Пришлите новый шанс победы в процентах, например <code>40</code> или <code>12,5</code> "
+                         f"(от {roulette.MIN_WIN_CHANCE:g} до 100). Распределение между призами не меняется — меняется только шанс выиграть вообще.\n"
+                         f"{E('info')} Действует сразу. Игроки шансы не видят."),
+                  [[cancel("a:rlw")]])
+
+
+@msg("adm:rl_win", admin=True)
+async def adm_win_apply(message, state):
+    kind = (await state.get_data()).get("kind", "free")
+    try:
+        v = roulette.set_win_chance(message.text or "", kind)
+    except services.ServiceError as exc:
+        return await ui.show(message, f"{ui.head('warn', 'ОШИБКА')}\n{E('no')} {esc(str(exc))}", [[cancel("a:rlw")]])
+    await state.clear()
+    await ui.show(message, (f"{ui.head('ok', 'СОХРАНЕНО')}\n{KIND_TITLE[kind].capitalize()}: шанс победы <b>{roulette.pct(v)}</b>.\n"
+                            f"{E('money')} Среднее на прокрутку: <b>{roulette.expected_diamonds(kind=kind):.2f}</b> 💎"),
+                  [[ui.B("Шансы рулетки", "a:rlw", icon="chart", style="primary")], [ui.B("Рулетка", "a:rl", icon="diamond", style="primary")]])
+
+
 @cb(r"^a:rlp$", admin=True)
 async def adm_prizes(call, state):
-    items = roulette.with_chances()
+    items = [p for p in roulette.with_chances() if p["diamonds"] > 0]     # проценты — для ежедневной рулетки
+    wsum = sum(p["weight"] for p in items) or 1.0
     await state.set_state("adm:rl_prizes")
-    body = "\n".join(f"{E('diamond') if p['diamonds'] else E('minus')} {esc(p['label'])}: вес {p['weight']:g} → <b>{roulette.pct(p['chance'])}</b>"
+    body = "\n".join(f"{E('diamond')} {esc(p['label'])}: вес {p['weight']:g} → <b>{roulette.pct(p['chance'])}</b> от всех прокруток "
+                     f"({roulette.pct(p['weight'] * 100.0 / wsum)} среди выигрышей)"
                      for p in sorted(items, key=lambda x: -x["diamonds"]))
     sample = "\n".join(f"{p['diamonds']} | {p['weight']:g}" for p in sorted(items, key=lambda x: x["diamonds"]))
     await ui.show(call, (
-        f"{ui.head('edit', 'ПРИЗЫ И ШАНСЫ')}\n{body}\n\n"
+        f"{ui.head('edit', 'ПРИЗЫ')}\n"
+        f"{E('chart')} Шанс победы: ежедневная <b>{roulette.pct(roulette.win_chance('free'))}</b> · платная <b>{roulette.pct(roulette.win_chance('paid'))}</b> (меняется кнопкой «Шанс победы»)\n{body}\n\n"
         f"{E('money')} Среднее на прокрутку: <b>{roulette.expected_diamonds():.2f}</b> 💎\n\n"
-        f"{E('note')} Пришлите новую таблицу целиком — по строке на приз: <code>алмазы | шанс</code>. "
-        "Шанс — любое число, проценты считаются из долей. <code>0 | 50</code> — «не повезло».\n"
+        f"{E('note')} Пришлите новую таблицу призов целиком — по строке на приз: <code>алмазы | вес</code>. "
+        "Вес — любое число, доли считаются относительно друг друга: чем больше вес, тем чаще выпадает приз при выигрыше. "
+        "Строка <code>0 | вес</code> необязательна: она задаст шанс победы так же, как кнопка «Шанс победы».\n"
         f"Сейчас:\n<code>{sample}</code>"), [[cancel("a:rl")]])
 
 

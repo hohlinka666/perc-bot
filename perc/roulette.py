@@ -8,7 +8,9 @@
 * Первая прокрутка в сутки бесплатная. После неё можно докручивать за баланс бота: пакетами по 1, 5 или 10 прокруток
   по цене ``ROULETTE_PRICE`` (по умолчанию 25 ₽) за каждую. Деньги списываются и прокрутки записываются одной транзакцией.
   Платные прокрутки не тратят дневной бюджет (он ограничивает только бесплатные): их стоимость покрывает расход алмазов.
-* Таблица призов (алмазы + относительный вес), цена и дневной бюджет хранятся в ``settings`` и меняются в админке.
+* Таблица призов (алмазы + относительный вес), общий **шанс победы** (в %), цена и дневной бюджет хранятся в ``settings``
+  и меняются в админке. Шанс победы — вероятность выиграть хоть что-то; внутри выигрыша призы делятся по весам таблицы.
+  Игрокам шансы не показываются — только размер возможных призов.
   Дневной бюджет бесплатных прокруток — защита кошелька: призы, которые не помещаются в остаток бюджета, не выпадают
   (их вес уходит на «не повезло»), а когда бюджет исчерпан — прокрутка не расходуется.
 * Алмазы выдаёт администратор вручную (пополнение по Game ID + Server ID). Игрок вводит ID один раз — он
@@ -25,7 +27,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import config, duels
+from . import casino, config, duels
 from .db import now, row, rows, scalar, tx
 from .services import ServiceError, _adjust, get_setting, set_setting
 
@@ -35,8 +37,10 @@ _rng = random.SystemRandom()
 # issued — выдано · declined — отклонено
 OPEN_STATUSES = ("need_id", "pending")
 
+DEFAULT_WIN_CHANCE = 50.0        # ежедневная (бесплатная) рулетка: шанс выиграть хоть что-то, %
+DEFAULT_PAID_WIN_CHANCE = 60.0   # платная докрутка: по умолчанию выше, чем у бесплатной
+MIN_WIN_CHANCE = 0.1
 DEFAULT_PRIZES: list[dict[str, Any]] = [
-    {"diamonds": 0, "weight": 50.0},
     {"diamonds": 5, "weight": 28.0},
     {"diamonds": 11, "weight": 12.0},
     {"diamonds": 22, "weight": 6.0},
@@ -83,17 +87,69 @@ def _clean(prizes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def prizes() -> list[dict[str, Any]]:
-    """Текущая таблица призов (из настроек, иначе по умолчанию)."""
+def _stored_prizes() -> tuple[list[dict[str, Any]], float | None]:
+    """(призы с алмазами из настроек, вес «пустого» исхода из старой таблицы или None)."""
     raw = get_setting("roulette_prizes")
     if raw:
         try:
             parsed = _clean(json.loads(raw))
-            if parsed:
-                return parsed
+            wins = [p for p in parsed if p["diamonds"] > 0]
+            if wins:
+                return wins, sum(p["weight"] for p in parsed if p["diamonds"] == 0)
         except (ValueError, TypeError, KeyError):
             pass
-    return [dict(p) for p in DEFAULT_PRIZES]
+    return [dict(p) for p in DEFAULT_PRIZES], None
+
+
+def win_chance(kind: str = "free") -> float:
+    """Общий шанс выиграть хоть что-то, % — для ежедневной (``free``) или платной (``paid``) рулетки."""
+    if kind == "paid":
+        raw = get_setting("roulette_win_chance_paid")
+        try:
+            v = float(raw) if raw is not None else DEFAULT_PAID_WIN_CHANCE
+        except ValueError:
+            v = DEFAULT_PAID_WIN_CHANCE
+        return v if MIN_WIN_CHANCE <= v <= 100 else DEFAULT_PAID_WIN_CHANCE
+    raw = get_setting("roulette_win_chance")
+    if raw is not None:
+        try:
+            v = float(raw)
+            if MIN_WIN_CHANCE <= v <= 100:
+                return v
+        except ValueError:
+            pass
+    wins, zero_w = _stored_prizes()
+    if get_setting("roulette_prizes") and zero_w is not None:     # таблица, сохранённая до появления отдельной настройки
+        total = sum(p["weight"] for p in wins) + zero_w
+        return sum(p["weight"] for p in wins) * 100.0 / total if total else 100.0
+    return DEFAULT_WIN_CHANCE
+
+
+def user_win_chance(uid: int, kind: str = "free") -> float:
+    """Шанс игрока: личный (подкрутка админа), если задан, иначе общий для этого вида прокруток."""
+    return casino.chance(uid, kind, win_chance(kind))
+
+
+def prizes(win: float | None = None) -> list[dict[str, Any]]:
+    """Текущая таблица исходов: призы + «не повезло» с весом, который даёт заданный шанс победы (по умолчанию — ежедневный)."""
+    wins, _ = _stored_prizes()
+    win = win_chance() if win is None else win
+    out = [dict(p) for p in wins]
+    if win < 100:
+        s = sum(p["weight"] for p in wins)
+        out.insert(0, {"diamonds": 0, "weight": s * (100.0 - win) / win})
+    return out
+
+
+def prize_amounts() -> list[int]:
+    """Размеры возможных призов (алмазы) по возрастанию — это единственное, что видит игрок."""
+    return sorted(p["diamonds"] for p in _stored_prizes()[0])
+
+
+def set_win_chance(text: str, kind: str = "free") -> float:
+    v = casino.parse_pct(text, kind)
+    set_setting("roulette_win_chance_paid" if kind == "paid" else "roulette_win_chance", repr(v))
+    return v
 
 
 def with_chances(items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -135,13 +191,22 @@ def parse_prizes(text: str) -> list[dict[str, Any]]:
 
 
 def save_prizes(text: str) -> list[dict[str, Any]]:
+    """Сохраняет призы. Строка ``0 | вес`` (если есть) задаёт шанс победы; без неё шанс победы остаётся прежним."""
     items = parse_prizes(text)
-    items.sort(key=lambda p: p["diamonds"])
-    set_setting("roulette_prizes", json.dumps(items))
-    return items
+    wins = sorted((p for p in items if p["diamonds"] > 0), key=lambda p: p["diamonds"])
+    zero_w = sum(p["weight"] for p in items if p["diamonds"] == 0)
+    win = win_chance()
+    if zero_w > 0:
+        s = sum(p["weight"] for p in wins)
+        win = max(MIN_WIN_CHANCE, s * 100.0 / (s + zero_w))
+    set_setting("roulette_prizes", json.dumps(wins))
+    set_setting("roulette_win_chance", repr(round(win, 6)))
+    return prizes()
 
 
-def expected_diamonds(items: list[dict[str, Any]] | None = None) -> float:
+def expected_diamonds(items: list[dict[str, Any]] | None = None, kind: str = "free") -> float:
+    """Среднее число алмазов на прокрутку (по умолчанию — при общем шансе ежедневной рулетки; kind='paid' — платной)."""
+    items = prizes(win_chance(kind)) if items is None else items
     return sum(p["diamonds"] * p["chance"] / 100.0 for p in with_chances(items))
 
 
@@ -272,7 +337,7 @@ def spin(uid: int):
             smallest = min((p["diamonds"] for p in prizes() if p["diamonds"] > 0), default=0)
             if left < smallest:
                 raise ServiceError("Призовой фонд бесплатных прокруток на сегодня закончился — прокрутка не потрачена. Приходите завтра!")
-        prize = _pick(prizes(), left)
+        prize = _pick(prizes(user_win_chance(uid, "free")), left)
         try:
             cur = c.execute("""INSERT INTO roulette_spins(user_id,day,diamonds,status,kind,price,created_at)
                                VALUES(?,?,?,?,'free',0,?)""",
@@ -300,7 +365,7 @@ def buy_spins(uid: int, n: int) -> list:
             raise ServiceError("Сначала используйте бесплатную прокрутку — докрутка откроется после неё.")
         cost = pack_price(n)
         _adjust(c, uid, -cost, "roulette", f"Рулетка: {n} прокр.", ref=f"roulette:{day}")
-        items = prizes()
+        items = prizes(user_win_chance(uid, "paid"))
         per = round(cost / n, 2)
         ids = []
         for _ in range(n):

@@ -98,5 +98,7 @@ ROULETTE_ENABLED = os.getenv("ROULETTE_ENABLED", "1").strip() not in ("0", "fals
 ROULETTE_BUDGET = int(_float("ROULETTE_BUDGET", 500))
 # Цена одной платной прокрутки (₽ с баланса бота). Пакеты: 1, 5 и 10 прокруток.
 ROULETTE_PRICE = _float("ROULETTE_PRICE", 25)
+# С какой суммы алмазов проводится вывод призов (показывается игрокам в рулетке).
+ROULETTE_MIN_PAYOUT = int(_float("ROULETTE_MIN_PAYOUT", 35))
 
 PAGE_SIZE = 6

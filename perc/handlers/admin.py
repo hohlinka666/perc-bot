@@ -223,7 +223,7 @@ async def _admin_home(event) -> None:
          [ui.B("Пользователи", "a:users:0", icon="profile", style="primary"), ui.B("Баланс", "a:bal", icon="card", style="primary")],
          [ui.B("Реквизиты", "a:req", icon="wallet", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
          [ui.B("Звёзды и подарки" + _badge(gifts_wait), "a:sg", icon="star", style="primary"),
-          ui.B("Рулетка" + _badge(roulette.count("pending")), "a:rl", icon="diamond", style="primary")],
+          ui.B("Казино" + _badge(roulette.count("pending")), "a:cs", icon="diamond", style="primary")],
          [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
          [ui.B("Восстановить базу", "a:rst", icon="upload")],

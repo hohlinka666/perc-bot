@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from perc import db, duels, roulette, services
+from perc import casino, db, duels, roulette, services
 from perc.handlers import roulette as rh
 from tests.test_flows import ADMIN, A, B, C, onboard, plain, run
 
@@ -264,10 +264,11 @@ def test_full_flow_free_then_packs_then_claim(world, clock, monkeypatch):
         await onboard(w, A, "Alice")
         await admin_online(w)
         services.adjust_balance(A, 400, "admin", "тест")
-        assert any("рулетка" in b[0].lower() for b in w.buttons(w.ui_msg(A)))
+        assert any("казино" in b[0].lower() for b in w.buttons(w.ui_msg(A)))
         await w.press(A, "rl:home")
         t = plain(w.text(A))
-        assert "доступна" in t and "Шансы" in t and "%" in t
+        assert "доступна" in t and "Можно выиграть" in t and "275" in t
+        assert "Шанс" not in t and "%" not in t                        # шансы игроку не показываются
         names = [b[0] for b in w.buttons(w.ui_msg(A))]
         assert not any(n.startswith("×") for n in names)            # докрутка закрыта до бесплатной
         await w.press(A, "rl:buy:5")
@@ -413,6 +414,102 @@ def test_admin_settings_screens(world, clock):
         assert "РУЛЕТКА · АДМИНКА" not in plain(w.text(A))
         for st in ("pending", "need_id", "issued", "declined"):
             await w.press(ADMIN, f"a:rlq:{st}:0")
+
+    run(go())
+
+
+def test_win_chance_setting_and_distribution(world):
+    assert roulette.win_chance() == 50.0
+    assert roulette.set_win_chance("20 %") == 20.0
+    assert roulette.set_win_chance("12,5") == 12.5
+    for bad in ("", "abc", "0", "101", "-5", "0,01"):
+        with pytest.raises(services.ServiceError):
+            roulette.set_win_chance(bad)
+    roulette.set_win_chance("25")
+    ch = {p["diamonds"]: p["chance"] for p in roulette.with_chances()}
+    assert abs(ch[0] - 75) < 1e-9 and abs(sum(ch.values()) - 100) < 1e-9
+    assert abs(ch[5] / (100 - ch[0]) - 0.56) < 1e-9                 # доли призов между собой не меняются
+    n, items = 40_000, roulette.prizes()
+    wins = sum(1 for _ in range(n) if roulette._pick(items, None)["diamonds"] > 0)
+    assert abs(wins / n - 0.25) < 0.01
+    roulette.set_win_chance("100")
+    assert all(p["diamonds"] > 0 for p in roulette.prizes())
+
+
+def test_prize_table_edit_keeps_win_chance_unless_zero_row(world):
+    roulette.set_win_chance("30")
+    roulette.save_prizes("10 | 1\n20 | 3")
+    assert roulette.win_chance() == 30.0
+    assert roulette.prize_amounts() == [10, 20]
+    roulette.save_prizes("0 | 60\n10 | 20\n20 | 20")             # строка «0» по-прежнему задаёт шанс победы
+    assert abs(roulette.win_chance() - 40.0) < 1e-6
+
+
+def test_legacy_table_with_zero_row_keeps_its_odds(world):
+    from perc.services import set_setting
+    set_setting("roulette_prizes", '[{"diamonds":0,"weight":80},{"diamonds":7,"weight":20}]')
+    assert abs(roulette.win_chance() - 20.0) < 1e-9
+    assert [(p["diamonds"], p["chance"]) for p in roulette.with_chances()] == [(0, 80.0), (7, 20.0)]
+
+
+def test_admin_win_chance_screen(world, clock):
+    w = world
+
+    async def go():
+        await admin_online(w)
+        await w.press(ADMIN, "a:rl")
+        assert "ежедневная 50%" in plain(w.text(ADMIN)) and "платная 60%" in plain(w.text(ADMIN))
+        await w.press(ADMIN, "a:rlw")
+        assert "Ежедневная" in [x[0] for x in w.buttons(w.ui_msg(ADMIN))][0]
+        await w.press(ADMIN, "a:rlw:free")
+        await w.say(ADMIN, "много")
+        assert "ОШИБКА" in plain(w.text(ADMIN))
+        await w.say(ADMIN, "37")
+        assert roulette.win_chance("free") == 37.0 and roulette.win_chance("paid") == 60.0
+        await w.press(ADMIN, "a:rlw:paid")
+        await w.say(ADMIN, "80,5")
+        assert roulette.win_chance("paid") == 80.5 and roulette.win_chance("free") == 37.0
+        await w.press(ADMIN, "a:rl")
+        assert "ежедневная 37%" in plain(w.text(ADMIN)) and "платная 80.5%" in plain(w.text(ADMIN))
+        await onboard(w, A, "Alice")
+        await w.press(A, "rl:home")
+        assert "37" not in plain(w.text(A)) and "80" not in plain(w.text(A)) and "%" not in plain(w.text(A))
+
+    run(go())
+
+
+def test_free_and_paid_chances_are_separate(world, clock):
+    assert roulette.win_chance("free") == 50.0 and roulette.win_chance("paid") == 60.0     # платная щедрее по умолчанию
+    roulette.set_win_chance("20", "free")
+    roulette.set_win_chance("90", "paid")
+    assert roulette.win_chance("free") == 20.0 and roulette.win_chance("paid") == 90.0
+    assert roulette.expected_diamonds(kind="paid") > roulette.expected_diamonds(kind="free")
+    user(A, 1000)
+    casino.set_user_override(A, ["paid"], "100")           # личная подкрутка платной не трогает ежедневную
+    assert roulette.user_win_chance(A, "paid") == 100.0 and roulette.user_win_chance(A, "free") == 20.0
+    casino.set_user_override(A, ["free"], "100")
+    assert roulette.spin(A)["diamonds"] > 0                # бесплатная использует личный шанс ежедневной
+    assert all(s["diamonds"] > 0 for s in roulette.buy_spins(A, 10))   # платные — личный шанс платной
+    casino.set_user_override(A, ["free", "paid"], "сброс")
+    assert roulette.user_win_chance(A, "free") == 20.0 and roulette.user_win_chance(A, "paid") == 90.0
+
+
+def test_legacy_personal_chance_is_migrated(world):
+    from perc.services import set_setting
+    set_setting("roulette_user_chances", '{"%d": 77}' % A)
+    assert roulette.user_win_chance(A, "free") == 77.0 and roulette.user_win_chance(A, "paid") == 77.0
+    assert casino.user_override(A, "coin") is None
+
+
+def test_payout_notice_shown_to_players(world, clock):
+    w = world
+
+    async def go():
+        await onboard(w, A, "Alice")
+        await w.press(A, "rl:home")
+        assert "от 35" in plain(w.text(A))
+        await w.press(A, "rl:spin")
+        assert "от 35" in plain(w.text(A)) and "Вам выпало" in plain(w.text(A)) or "без приза" in plain(w.text(A))
 
     run(go())
 

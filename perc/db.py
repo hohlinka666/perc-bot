@@ -161,6 +161,10 @@ CREATE TABLE IF NOT EXISTS roulette_spins(
   status TEXT DEFAULT 'miss', game_id TEXT, server_id TEXT, admin_id INTEGER, note TEXT,
   created_at TEXT, claimed_at TEXT, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS casino_games(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, game TEXT NOT NULL, bet REAL NOT NULL,
+  status TEXT DEFAULT 'active', payout REAL DEFAULT 0, state TEXT, created_at TEXT, finished_at TEXT
+);
 CREATE TABLE IF NOT EXISTS reviews(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, anonymous INTEGER DEFAULT 0,
   status TEXT DEFAULT 'pending', chat_message_id INTEGER, error TEXT, created_at TEXT
@@ -213,6 +217,8 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_roulette_free_day ON roulette_spins(user_id, day) WHERE kind='free'",
     "CREATE INDEX IF NOT EXISTS ix_roulette_batch ON roulette_spins(batch)",
     "CREATE INDEX IF NOT EXISTS ix_roulette_day ON roulette_spins(day, status)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_casino_active ON casino_games(user_id, game) WHERE status='active'",
+    "CREATE INDEX IF NOT EXISTS ix_casino_game ON casino_games(game, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_lfg_team ON lfg_posts(team_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_events_user ON events(user_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_tx_user ON transactions(user_id, id)",

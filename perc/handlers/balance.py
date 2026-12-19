@@ -9,7 +9,7 @@ from ..util import dt, esc, money, parse_amount, signed_money
 
 KIND = {"topup": "Пополнение", "withdraw_hold": "Вывод (резерв суммы)", "refund": "Возврат", "prize": "Призовые",
         "duel_fee": "Взнос за турнир 1v1", "duel_prize": "Приз за турнир 1v1", "duel_refund": "Возврат взноса 1v1",
-        "referral": "Награда за реферала", "stars": "Оплата звёздами", "gift": "Зачисление за подарок", "admin": "Корректировка администратором", "bonus": "Бонус"}
+        "referral": "Награда за реферала", "stars": "Оплата звёздами", "gift": "Зачисление за подарок", "admin": "Корректировка администратором", "bonus": "Бонус", "roulette": "Рулетка", "casino": "Казино"}
 
 
 def _kind(k: str | None) -> str:

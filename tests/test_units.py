@@ -176,3 +176,46 @@ def test_review_cooldown_early_check():
     reviews.create_review(4242, "Отличные турниры, всё чётко", True)
     with pytest.raises(services.ServiceError):
         reviews.check_cooldown(4242)
+
+
+def test_backup_snapshot_is_valid_sqlite_copy(world):
+    import sqlite3
+    from perc import backup, db
+    db.execute("INSERT INTO settings(key,value) VALUES('probe','42') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    p = backup.make_snapshot()
+    try:
+        c = sqlite3.connect(str(p))
+        assert c.execute("SELECT value FROM settings WHERE key='probe'").fetchone()[0] == "42"
+        assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        c.close()
+    finally:
+        p.unlink()
+
+
+def test_backup_command_sends_file_to_admin_and_daily_once(world, monkeypatch):
+    import asyncio
+    from perc import backup, config
+    from tests.test_flows import ADMIN, A, onboard, run
+    sent = []
+
+    async def fake_doc(chat_id, document, **kw):
+        sent.append((chat_id, str(document), kw.get("caption")))
+
+    async def go():
+        await onboard(world, A, "Alice")
+        world.user(ADMIN, "Admin")
+        world.subscribe(ADMIN)
+        world.bot.send_document = fake_doc
+        await world.say(ADMIN, "/backup")
+        assert sent and sent[0][0] == ADMIN and sent[0][1].endswith(".sqlite3")
+        # обычный пользователь копию получить не может
+        n = len(sent)
+        await world.say(A, "/backup")
+        assert len(sent) == n
+        # суточная копия: один раз в день
+        monkeypatch.setattr(config, "BACKUP_HOUR", 0)
+        sent.clear()
+        assert await backup.daily_backup() == len(config.ADMIN_IDS)
+        assert await backup.daily_backup() == 0
+
+    run(go())

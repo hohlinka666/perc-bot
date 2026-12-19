@@ -19,14 +19,24 @@ def check_text(text: str) -> str:
     return text
 
 
+def _check_cooldown(c, uid: int) -> None:
+    last = c.execute("SELECT created_at FROM reviews WHERE user_id=? ORDER BY id DESC", (uid,)).fetchone()
+    if last:
+        wait = datetime.fromisoformat(last["created_at"]) + timedelta(minutes=COOLDOWN_MIN) - datetime.now()
+        if wait.total_seconds() > 0:
+            raise ServiceError(f"Отзывы можно отправлять раз в {COOLDOWN_MIN} минут. Попробуйте через {int(wait.total_seconds() // 60) + 1} мин.")
+
+
+def check_cooldown(uid: int) -> None:
+    """Ранняя проверка лимита — чтобы не просить текст у того, кто всё равно не сможет отправить."""
+    with tx() as c:
+        _check_cooldown(c, uid)
+
+
 def create_review(uid: int, text: str, anonymous: bool) -> int:
     text = check_text(text)
     with tx() as c:
-        last = c.execute("SELECT created_at FROM reviews WHERE user_id=? ORDER BY id DESC", (uid,)).fetchone()
-        if last:
-            wait = datetime.fromisoformat(last["created_at"]) + timedelta(minutes=COOLDOWN_MIN) - datetime.now()
-            if wait.total_seconds() > 0:
-                raise ServiceError(f"Отзывы можно отправлять раз в {COOLDOWN_MIN} минут. Попробуйте через {int(wait.total_seconds() // 60) + 1} мин.")
+        _check_cooldown(c, uid)
         cur = c.execute("INSERT INTO reviews(user_id,text,anonymous,status,created_at) VALUES(?,?,?,'pending',?)",
                         (uid, text, 1 if anonymous else 0, now()))
         return cur.lastrowid

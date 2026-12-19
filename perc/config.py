@@ -64,6 +64,10 @@ PREMIUM_EMOJI = os.getenv("PREMIUM_EMOJI", "1").strip() not in ("0", "false", "n
 REF_BONUS = _float("REF_BONUS", 10)
 MIN_TOPUP = _float("MIN_TOPUP", 50)
 MIN_WITHDRAW = _float("MIN_WITHDRAW", 100)
+# Оплата Telegram Stars: курс (₽ за 1 ⭐) и минимум. Админ меняет их в панели («Звёзды и подарки»).
+STARS_RATE = _float("STARS_RATE", 1.0)
+STARS_MIN = int(_float("STARS_MIN", 10))
+STARS_MAX = int(_float("STARS_MAX", 50000))
 MAX_AMOUNT = _float("MAX_AMOUNT", 1_000_000)
 # Текст с реквизитами для пополнения. Если пусто — реквизиты присылает администратор.
 PAYMENT_INFO = os.getenv("PAYMENT_INFO", "").replace("\\n", "\n").strip()

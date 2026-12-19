@@ -52,6 +52,8 @@ class MsgRoute:
     handler: Handler | None = None
 
 
+PRECHECKOUT_ROUTES: list[Handler] = []
+PAYMENT_ROUTES: list[Handler] = []
 CB_ROUTES: list[CbRoute] = []
 CMD_ROUTES: list[CmdRoute] = []
 MSG_ROUTES: list[MsgRoute] = []
@@ -189,6 +191,22 @@ def cmd(*names: str, admin: bool = False, public: bool = False, upsert: bool = T
     return deco
 
 
+def pre_checkout(fn):
+    """Обработчик pre_checkout_query (нужно ответить за 10 секунд — без проверок подписки и FSM)."""
+    PRECHECKOUT_ROUTES.append(fn)
+    return fn
+
+
+def payment(fn: Handler) -> Handler:
+    """Обработчик successful_payment. Деньги уже списаны, поэтому бан и подписки не проверяются — платёж зачисляется всегда."""
+    async def handler(message, state):
+        await guard(fn, message, state, admin=False, public=True, is_cb=False)
+
+    handler.__name__ = fn.__name__
+    PAYMENT_ROUTES.append(handler)
+    return fn
+
+
 def msg(state_name: str | None, *, admin: bool = False):
     def deco(fn: Handler) -> Handler:
         route = MsgRoute(state_name, fn, admin)
@@ -211,6 +229,10 @@ def install(dp) -> None:
 
     router = Router(name="perc")
     private = F.chat.type == "private"
+    for pf in PRECHECKOUT_ROUTES:
+        router.pre_checkout_query.register(pf)
+    for pay in PAYMENT_ROUTES:
+        router.message.register(pay, F.successful_payment)
     for cr in CMD_ROUTES:
         router.message.register(cr.handler, Command(*cr.names), private)
     for mr in MSG_ROUTES:

@@ -125,6 +125,15 @@ CREATE TABLE IF NOT EXISTS admin_msgs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ref_id INTEGER,
   chat_id INTEGER, message_id INTEGER
 );
+CREATE TABLE IF NOT EXISTS star_payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, stars INTEGER, rub REAL,
+  charge_id TEXT UNIQUE, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gift_requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, description TEXT, proof_file_id TEXT,
+  status TEXT DEFAULT 'pending', amount REAL, admin_id INTEGER, note TEXT,
+  created_at TEXT, decided_at TEXT
+);
 CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY, value TEXT
 );
@@ -190,6 +199,8 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_pay_topup_open ON payment_requests(user_id) "
     "WHERE kind='topup' AND status IN ('pending','details','paid')",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_topup_ref ON transactions(ref) WHERE kind='topup'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_stars_ref ON transactions(ref) WHERE kind IN ('stars','gift')",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_gift_pending ON gift_requests(user_id) WHERE status='pending'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_duel_entry ON duel_entries(duel_id, user_id) WHERE status IN ('paid','dq')",
     "CREATE INDEX IF NOT EXISTS ix_duel_entries ON duel_entries(duel_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_lfg_team ON lfg_posts(team_id, status)",

@@ -204,7 +204,7 @@ async def admin_cmd(message, state):
 
 
 async def _admin_home(event) -> None:
-    from .. import duels, lfg, reviews, stars
+    from .. import duels, lfg, reviews, roulette, stars
     c = services.admin_counters()
     inbox = c["apps"] + c["teams"] + c["pay"]
     d = duels.ensure_today()
@@ -222,9 +222,11 @@ async def _admin_home(event) -> None:
          [ui.B("Турнир 1v1", "a:duels", icon="sword", style="primary"), ui.B("Команды", "a:teams:approved:0", icon="team", style="primary")],
          [ui.B("Пользователи", "a:users:0", icon="profile", style="primary"), ui.B("Баланс", "a:bal", icon="card", style="primary")],
          [ui.B("Реквизиты", "a:req", icon="wallet", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
-         [ui.B("Звёзды и подарки" + _badge(gifts_wait), "a:sg", icon="star", style="primary")],
+         [ui.B("Звёзды и подарки" + _badge(gifts_wait), "a:sg", icon="star", style="primary"),
+          ui.B("Рулетка" + _badge(roulette.count("pending")), "a:rl", icon="diamond", style="primary")],
          [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
+         [ui.B("Восстановить базу", "a:rst", icon="upload")],
          [ui.home_btn("Профиль")]])
 
 
@@ -1014,6 +1016,99 @@ async def bal_reason_input(message, state):
                           f"{E('note')} Причина: {esc(reason)}\n{E('money')} Баланс: <b>{money(new)}</b>"), [[ui.B("Баланс", "b:home", icon="card", style="primary")]])
     await ui.show(message, f"{ui.head('ok', 'БАЛАНС ИЗМЕНЁН')}\nПользователь <code>{uid}</code>: {amount:+g} ₽. Новый баланс: <b>{money(new)}</b>.",
                   [[ui.B("Профиль", f"a:user:{uid}", icon="profile")], [ui.back_btn("a:bal", "Баланс")]])
+
+
+@cb(r"^a:rst$", admin=True)
+async def restore_btn(call, state):
+    await state.set_state("adm:restore")
+    await ui.show(call, (
+        f"{ui.head('upload', 'ВОССТАНОВЛЕНИЕ БАЗЫ')}\n"
+        f"{E('note')} Пришлите файлом копию базы — ту, что бот присылал по <code>/backup</code> (<code>perc-….sqlite3</code>).\n\n"
+        f"{E('warn')} Текущие данные будут <b>заменены</b>. Перед заменой бот сохранит страховочную копию и попросит подтверждение.\n"
+        f"{E('info')} Лимит Telegram для скачивания файла ботом — 20 МБ."), [[cancel()]])
+
+
+@cmd("restore", admin=True)
+async def restore_cmd(message, state):
+    await state.clear()
+    await state.set_state("adm:restore")
+    await ui.show(message, (
+        f"{ui.head('upload', 'ВОССТАНОВЛЕНИЕ БАЗЫ')}\n"
+        f"{E('note')} Пришлите файлом (как документ) копию базы — ту, что бот присылал по <code>/backup</code> "
+        "(<code>perc-….sqlite3</code>).\n\n"
+        f"{E('warn')} Текущие данные будут <b>заменены</b> содержимым файла. Перед заменой бот сам сохранит страховочную копию текущей базы. "
+        "Сначала я покажу, что в файле, и попрошу подтвердить.\n"
+        f"{E('info')} Лимит Telegram для скачивания файла ботом — 20 МБ; если база больше, положите её на хостинг вручную."),
+        [[cancel()]])
+
+
+@msg("adm:restore", admin=True)
+async def restore_file(message, state):
+    import os
+    import tempfile
+    from pathlib import Path
+    from .. import backup
+    doc = getattr(message, "document", None)
+    if doc is None:
+        return await ui.show(message, (f"{ui.head('warn', 'НУЖЕН ФАЙЛ')}\n{E('no')} Пришлите базу <b>файлом</b> (скрепка → файл), а не текстом."),
+                             [[cancel()]])
+    if (doc.file_size or 0) > 20 * 1024 * 1024:
+        return await ui.show(message, f"{ui.head('warn', 'ФАЙЛ СЛИШКОМ БОЛЬШОЙ')}\n{E('no')} Бот может скачать файл до 20 МБ. Загрузите базу на хостинг вручную.",
+                             [[cancel()]])
+    folder = tempfile.mkdtemp(prefix="perc_restore_")
+    path = Path(folder) / "upload.sqlite3"
+    try:
+        f = await app.bot.get_file(doc.file_id)
+        await app.bot.download_file(f.file_path, destination=str(path))
+        info = backup.inspect_database(path)
+    except backup.RestoreError as exc:
+        _drop(path)
+        return await ui.show(message, f"{ui.head('warn', 'ФАЙЛ НЕ ПОДХОДИТ')}\n{E('no')} {esc(str(exc))}\n\nПришлите другой файл.", [[cancel()]])
+    except Exception as exc:  # noqa: BLE001
+        _drop(path)
+        return await ui.show(message, f"{ui.head('warn', 'НЕ УДАЛОСЬ СКАЧАТЬ')}\n{E('no')} <code>{esc(type(exc).__name__ + ': ' + str(exc))[:200]}</code>",
+                             [[cancel()]])
+    await state.update_data(path=str(path))
+    await ui.show(message, (
+        f"{ui.head('upload', 'ПОДТВЕРДИТЕ ЗАМЕНУ БАЗЫ')}\n"
+        f"{E('ok')} Файл прошёл проверку: <b>{esc(doc.file_name or 'база')}</b>\n"
+        f"{E('profile')} Пользователей: <b>{info['users']}</b> · {E('team')} команд: <b>{info['teams']}</b>\n"
+        f"{E('card')} Операций по балансу: <b>{info['tx']}</b> · сумма балансов: <b>{money(info['balance'])}</b>\n\n"
+        f"{E('warn')} Текущая база будет заменена. Её копия сохранится на сервере."),
+        [[ui.B("Заменить базу", "a:rstgo", icon="ok", style="danger")], [cancel()]])
+
+
+def _drop(path) -> None:
+    import os
+    try:
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError:
+        pass
+
+
+@cb(r"^a:rstgo$", admin=True, keep=True)
+async def restore_go(call, state):
+    from pathlib import Path
+    from .. import backup
+    path = (await state.get_data()).get("path")
+    if not path or not Path(path).exists():
+        await state.clear()
+        return await ui.alert(call, "Файл потерян — запустите /restore и пришлите базу ещё раз.")
+    try:
+        info = backup.restore_database(Path(path))
+    except backup.RestoreError as exc:
+        await state.clear()
+        _drop(path)
+        return await ui.show(call, f"{ui.head('warn', 'НЕ ВОССТАНОВЛЕНО')}\n{E('no')} {esc(str(exc))}", [[ui.B("Админ-панель", ADM_HOME, icon="admin")]])
+    _drop(path)
+    await state.clear()
+    u = call.from_user
+    services.upsert_user(u.id, u.username, u.full_name)   # администратора может не быть в присланной копии
+    safety = f"\n{E('info')} Страховочная копия прежней базы: <code>{esc(info['safety'].name)}</code> (папка данных бота)." if info["safety"] else ""
+    await ui.show(call, (f"{ui.head('ok', 'БАЗА ВОССТАНОВЛЕНА')}\n"
+                         f"{E('profile')} Пользователей: <b>{info['users']}</b> · {E('card')} операций: <b>{info['tx']}</b>{safety}"),
+                  [[ui.B("Админ-панель", ADM_HOME, icon="admin", style="success")]])
 
 
 @cmd("backup", admin=True)

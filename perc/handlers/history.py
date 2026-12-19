@@ -7,7 +7,7 @@ from ..routing import cb
 from ..util import dt, esc, money
 
 ICON = {"application": "trophy", "team": "team", "team_request": "team", "payment": "card", "referral": "link",
-        "result": "medal", "profile": "profile", "support": "support"}
+        "result": "medal", "roulette": "diamond", "profile": "profile", "support": "support"}
 
 
 @cb(r"^h:home:(\d+)$")

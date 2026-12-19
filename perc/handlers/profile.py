@@ -24,6 +24,7 @@ def menu_rows(uid: int):
         [ui.B("Рефералы", "ref:home", icon="link", style="primary"), ui.B("История", "h:home:0", icon="history", style="primary")],
     ]
     rows.append([ui.B("Поддержка", "s:home", icon="support", style="primary"), ui.B("Отзывы", "rv:home", icon="star", style="primary")])
+    rows.append([ui.B("Ежедневная рулетка · алмазы", "rl:home", icon="diamond", style="success")])
     if is_admin(uid):
         rows.append([ui.B("Админ-панель", "a:home", icon="admin", style="success")])
     return rows

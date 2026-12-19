@@ -21,22 +21,34 @@ def bal(uid):
     return services.get_user(uid)["balance"]
 
 
+def prizes(uid, kind=None):
+    """Невостребованные выигрыши игрока в алмазах (очередь призов общая с рулеткой)."""
+    q = "SELECT * FROM roulette_spins WHERE user_id=? AND status='need_id' AND diamonds>0"
+    return db.rows(q + (" AND kind=?" if kind else ""), (uid, kind) if kind else (uid,))
+
+
 # ───────────── орёл и решка ─────────────
 
 def test_coin_win_and_lose_are_atomic_and_recorded(world):
     user(A, 1000)
     casino.set_user_override(A, ["coin"], "100")
     r = casino.coin_flip(A, 100, "h")
-    assert r["win"] and r["result"] == "h" and r["payout"] == 190 and bal(A) == 1090
+    # деньги не возвращаются: рубли только списаны, выигрыш 190 ₽-эквивалента выдан алмазами (190 / 3 ₽ = 63 💎)
+    assert r["win"] and r["result"] == "h" and r["payout"] == 190 and r["diamonds"] == 63 and bal(A) == 900
+    assert [(x["kind"], x["diamonds"], x["status"]) for x in prizes(A)] == [("coin", 63, "need_id")]
     casino.set_user_override(A, ["coin"], "0.1")
     losses = 0
     for _ in range(20):
         r = casino.coin_flip(A, 10, "t")
         losses += not r["win"]
         assert r["result"] == ("t" if r["win"] else "h")
+        assert r["diamonds"] == 0 or r["win"]
     assert losses >= 19
+    assert bal(A) == 900 - 10 * 20                      # на баланс не вернулось ничего, ни при выигрыше, ни при проигрыше
+    assert not db.rows("SELECT 1 FROM transactions WHERE user_id=? AND amount>0 AND kind='casino'", (A,))
     s = casino.stats("coin")
     assert s["n_total"] == 21 and abs(s["profit_total"] - (s["bets_total"] - s["paid_total"])) < 1e-9
+    assert s["diamonds_total"] >= 63
 
 
 def test_coin_validation_and_insufficient_funds(world):
@@ -64,7 +76,8 @@ def test_coin_global_chance_distribution_and_max_win(world):
     casino.set_limits("10 | 500 | 600")
     casino.set_coin_mult("5")
     casino.set_user_override(A, ["coin"], "100")
-    assert casino.coin_flip(A, 500, "h")["payout"] == 600          # выигрыш ограничен лимитом
+    r = casino.coin_flip(A, 500, "h")
+    assert r["payout"] == 600 and r["diamonds"] == 200              # выигрыш ограничен лимитом: 600 ₽ / 3 ₽ = 200 💎
 
 
 def test_coin_settings_validation(world):
@@ -74,6 +87,21 @@ def test_coin_settings_validation(world):
         with pytest.raises(services.ServiceError):
             fn(bad)
     assert casino.set_coin_mult("×2,5") == 2.5
+    for bad in ("0", "0.05", "501", "abc", "-3"):
+        with pytest.raises(services.ServiceError):
+            casino.set_diamond_rate(bad)
+    assert casino.set_diamond_rate("2,5") == 2.5 and casino.diamond_rate() == 2.5
+
+
+def test_diamond_conversion_and_rate(world):
+    assert casino.diamond_rate() == 3.0
+    assert casino.to_diamonds(190) == 63 and casino.to_diamonds(0) == 0
+    assert casino.to_diamonds(1) == 1                                # любая победа даёт минимум 1 💎
+    casino.set_diamond_rate("2")
+    assert casino.to_diamonds(190) == 95
+    user(A, 1000)
+    casino.set_user_override(A, ["coin"], "100")
+    assert casino.coin_flip(A, 100, "h")["diamonds"] == 95          # новый курс действует на новые игры
 
 
 # ───────────── минёр ─────────────
@@ -101,10 +129,14 @@ def test_mines_cashout_flow(world):
     assert v["open"] == [0, 1, 2] and v["mult"] == casino.mult(3, 3, 5)
     g = casino.mines_cashout(A, g["id"])
     v = casino.mines_view(g)
-    assert g["status"] == "cashed" and bal(A) == 900 + round(100 * casino.mult(3, 3, 5), 2)
+    pay = round(100 * casino.mult(3, 3, 5), 2)
+    assert g["status"] == "cashed" and bal(A) == 900                  # рубли не возвращаются
+    assert g["payout"] == pay and g["diamonds"] == casino.to_diamonds(pay) == v["diamonds"]
+    assert [(x["kind"], x["diamonds"]) for x in prizes(A)] == [("mines", casino.to_diamonds(pay))]
     assert len(v["mines"]) == 3 and not set(v["mines"]) & set(v["open"])
     with pytest.raises(services.ServiceError):
         casino.mines_cashout(A, g["id"])                           # выплата не дублируется
+    assert len(prizes(A, "mines")) == 1
     with pytest.raises(services.ServiceError):
         casino.mines_open(A, g["id"], 5)
 
@@ -119,7 +151,8 @@ def test_mines_loss(world):
             break
     v = casino.mines_view(g)
     assert g["status"] == "lost" and 7 in v["mines"] and len(v["mines"]) == 3 and v["boom"] == 7
-    assert casino.active_mines(A) is None and g["payout"] == 0
+    assert casino.active_mines(A) is None and g["payout"] == 0 and g["diamonds"] == 0
+    assert prizes(A) == []                                         # проигрыш алмазов не даёт
 
 
 def test_mines_full_clear_and_max_win_autocash(world):
@@ -139,7 +172,7 @@ def test_mines_full_clear_and_max_win_autocash(world):
         g = casino.mines_open(A, g["id"], cell)
         if g["status"] != "active":
             break
-    assert g["status"] == "cashed" and g["payout"] == 150           # достигнут лимит выигрыша — автоматическая выплата
+    assert g["status"] == "cashed" and g["payout"] == 150 and g["diamonds"] == 50   # лимит выигрыша: 150 ₽ → 50 💎
 
 
 def test_mines_settings_frozen_per_game(world):
@@ -196,11 +229,17 @@ def test_player_screens_coin_and_mines(world):
         assert "КАЗИНО" in t and "%" not in t
         await w.press(A, "cf:home")
         t = plain(w.text(A))
-        assert "×1.9" in t and "%" not in t
+        assert "×1.9" in t and "%" not in t and "алмаз" in t and "1 💎 = 3 ₽" in t
         await w.press(A, "cf:b:50")
-        assert "Выберите сторону" in plain(w.text(A))
+        assert "Выберите сторону" in plain(w.text(A)) and "31 💎" in plain(w.text(A))      # 95 ₽ / 3 = 31
         await w.press(A, "cf:go:50:h")
-        assert "ВЫИГРЫШ" in plain(w.text(A)) and bal(A) == 545
+        t = plain(w.text(A))
+        assert "ВЫИГРЫШ" in t and "31 💎" in t and "Game ID" in t and bal(A) == 450      # рубли списаны, не возвращены
+        assert any(b[1] == "rl:claim" for b in w.buttons(w.ui_msg(A)))
+        await w.press(A, "rl:claim")                               # дальше — обычная выдача, как у рулетки
+        await w.say(A, "123456789 (1234)")
+        assert db.scalar("SELECT SUM(diamonds) FROM roulette_spins WHERE user_id=? AND status='pending' AND kind='coin'", (A,)) == 31
+        assert roulette.count("pending") == 1                      # админу уходит обычная заявка на выдачу алмазов
         await w.press(A, "cf:b:5")                                 # ниже минимальной ставки
         assert any("от 10" in (x[0] or "") for x in w.answers)
         await w.press(A, "cf:cb")
@@ -215,13 +254,14 @@ def test_player_screens_coin_and_mines(world):
         await w.press(A, "mn:b:100")
         await w.press(A, "mn:s:100")
         g = casino.active_mines(A)
-        assert bal(A) == 445 and g
+        assert bal(A) == 350 and g
         btns = [b[1] for b in w.buttons(w.ui_msg(A))]
         assert f"mn:o:{g['id']}:12" in btns
         await w.press(A, f"mn:o:{g['id']}:12")
-        assert "Забрать" in " ".join(b[0] for b in w.buttons(w.ui_msg(A)))
+        assert "💎 · ×" in " ".join(b[0] for b in w.buttons(w.ui_msg(A))) and "₽ · ×" not in " ".join(b[0] for b in w.buttons(w.ui_msg(A)))
         await w.press(A, f"mn:c:{g['id']}")
-        assert "ВЫИГРЫШ" in plain(w.text(A)) and casino.active_mines(A) is None
+        assert "ВЫИГРЫШ" in plain(w.text(A)) and "💎" in plain(w.text(A)) and casino.active_mines(A) is None
+        assert bal(A) == 350                                       # после кэшаута рубли не прибавились
         await w.press(A, "mn:home")
         assert "МИНЁР" in plain(w.text(A))
 
@@ -263,6 +303,14 @@ def test_admin_casino_screens(world):
         await w.press(ADMIN, "a:cl")
         await w.say(ADMIN, "20 | 300 | 3000")
         assert casino.bet_limits() == (20.0, 300.0) and casino.max_win() == 3000.0
+        # курс алмаза
+        await w.press(ADMIN, "a:cr")
+        await w.say(ADMIN, "ерунда")
+        assert "ОШИБКА" in plain(w.text(ADMIN))
+        await w.say(ADMIN, "2,5")
+        assert casino.diamond_rate() == 2.5 and "1 💎 = 2.5 ₽" in plain(w.text(ADMIN))
+        await w.press(ADMIN, "a:cs")
+        assert "1 💎 = 2.5 ₽" in plain(w.text(ADMIN)) and "= 1200 💎" in plain(w.text(ADMIN))
         # личная подкрутка
         await onboard(w, A, "Alice")
         await w.press(ADMIN, "a:cu")
@@ -294,3 +342,34 @@ def test_admin_casino_screens(world):
 
 def test_old_database_gets_casino_table(world):
     assert db.scalar("SELECT COUNT(*) FROM casino_games") == 0
+
+
+def test_casino_wins_reach_admin_queue_and_my_spins(world):
+    w = world
+
+    async def go():
+        await onboard(w, A, "Alice")
+        w.user(ADMIN, "Admin")
+        w.subscribe(ADMIN)
+        services.adjust_balance(A, 500, "admin", "тест")
+        casino.set_user_override(A, ["coin"], "100")
+        await w.press(A, "cf:go:100:h")
+        await w.press(A, "rl:my")
+        t = plain(w.text(A))
+        assert "казино: 1 выигр." in t and "63 💎" in t and "0 прокр." not in t       # не считается прокруткой рулетки
+        await w.press(A, "rl:claim")
+        await w.say(A, "123456789 (1234)")
+        await w.say(ADMIN, "/admin")
+        await w.press(ADMIN, "a:rlq:pending:0")
+        assert "63 💎" in " ".join(b[0] for b in w.buttons(w.ui_msg(ADMIN)))
+        st = roulette.stats()
+        assert st["spins_today"] == 0 and st["wins_today"] == 0                       # статистика рулетки не смешана с казино
+        await w.press(ADMIN, "a:cf")
+        assert "выпало 63 💎" in plain(w.text(ADMIN))
+
+    run(go())
+
+
+def test_old_casino_table_gets_diamonds_column(world):
+    cols = {r["name"] for r in db.rows("PRAGMA table_info(casino_games)")}
+    assert "diamonds" in cols

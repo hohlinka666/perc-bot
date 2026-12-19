@@ -318,7 +318,7 @@ def test_full_flow_free_then_packs_then_claim(world, clock, monkeypatch):
         await w.say(A, "123456789 (1234)")
         assert "ЗАЯВКА ОТПРАВЛЕНА" in plain(w.text(A)) and "80" in plain(w.text(A))
         card = w.last(ADMIN)
-        assert "ПРИЗ РУЛЕТКИ" in plain(card.text) and "80 алмазов" in plain(card.text) and "123456789" in plain(card.text)
+        assert "ПРИЗ #" in plain(card.text) and "80 алмазов" in plain(card.text) and "123456789" in plain(card.text)
         batch = db.scalar("SELECT batch FROM roulette_spins WHERE user_id=? AND batch IS NOT NULL LIMIT 1", (A,))
         # админка
         await w.press(ADMIN, "a:rl")

@@ -100,12 +100,14 @@ async def rl_my(call, state):
     if items:
         lines = []
         for d in items:
-            kinds = f"{d['n']} прокр." + (f" (платных {d['paid']})" if d["paid"] else "")
+            kinds = (f"{d['n']} прокр." + (f" (платных {d['paid']})" if d["paid"] else "")) if d["n"] else ""
+            if d["casino"]:
+                kinds += (" + " if kinds else "") + f"казино: {d['casino']} выигр."
             res = f"<b>{d['total']} 💎</b>" if d["total"] else "без призов"
             lines.append(f"{E('diamond' if d['total'] else 'minus')} {d['day']} — {kinds} · {res}")
         body = "\n".join(lines)
     else:
-        body = f"{E('info')} Вы ещё не крутили рулетку."
+        body = f"{E('info')} Вы ещё не крутили рулетку и не выигрывали алмазы в казино."
     n, total = roulette.unclaimed_total(uid)
     extra = f"\n\n{E('warn')} Ждут вашего игрового ID: <b>{total} 💎</b> ({n} выигр.)" if n else ""
     rows = _claim_rows(uid) + [[ui.back_btn("rl:home", "Рулетка"), ui.home_btn("Меню")]]
@@ -212,7 +214,7 @@ STATUS_LABEL = {"pending": "ждёт выдачи", "issued": "выдано", "d
 def prize_card(cl) -> str:
     u = services.get_user(cl["user_id"])
     days = cl["day_from"] if cl["day_from"] == cl["day_to"] else f"{cl['day_from']} … {cl['day_to']}"
-    return (f"{ui.head('diamond', 'ПРИЗ РУЛЕТКИ #' + str(cl['batch']))}\n"
+    return (f"{ui.head('diamond', 'ПРИЗ #' + str(cl['batch']))}\n"
             f"{E('profile')} Игрок: {user_label(u)}\n"
             f"{E('diamond')} Выдать: <b>{cl['total']} алмазов</b> ({cl['n']} выигр.) · {days}\n"
             f"{E('id')} Game ID: <code>{esc(cl['game_id'] or '—')}</code> · Server: <code>{esc(cl['server_id'] or '—')}</code>\n"

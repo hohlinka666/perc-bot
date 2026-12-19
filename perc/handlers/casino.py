@@ -1,11 +1,13 @@
-"""Казино: хаб игр, «Орёл и решка», «Минёр» и админ-раздел (шансы, множители, лимиты, личные подкрутки)."""
+"""Казино: хаб игр, «Орёл и решка», «Минёр» и админ-раздел (шансы, множители, лимиты, курс алмаза, личные подкрутки).
+
+Ставка — с рублёвого баланса, выигрыш — алмазы Mobile Legends (приз получается так же, как в рулетке: Game ID + Server ID)."""
 from __future__ import annotations
 
 import asyncio
 import random
 import re
 
-from .. import casino, roulette, services, ui
+from .. import casino, config, roulette, services, ui
 from ..casino import fmt
 from ..emoji import E
 from ..routing import cb, msg
@@ -17,6 +19,21 @@ FLIP_DELAY = 0.8          # пауза анимации монеты (в тес�
 
 def _bal(uid: int) -> float:
     return services.get_user(uid)["balance"]
+
+
+def _claim_rows(uid: int) -> list:
+    """Кнопка «Получить алмазы · указать ID», если у игрока есть невостребованные выигрыши (рулетка и казино — общая очередь)."""
+    n, total = roulette.unclaimed_total(uid)
+    return [[ui.B(f"Получить {total} 💎 · указать ID", "rl:claim", icon="gift", style="success")]] if n else []
+
+
+def _rate_note() -> str:
+    return f"{E('diamond')} Выигрыш выдаётся <b>алмазами</b> Mobile Legends, а не рублями: <b>1 💎 = {fmt(casino.diamond_rate())} ₽</b> от суммы выигрыша."
+
+
+def _prize_hint() -> str:
+    return (f"{E('info')} Чтобы получить алмазы, пришлите <b>Game ID</b> и <b>Server ID</b> из профиля игры — кнопка ниже. "
+            f"Вывод алмазов проводится от <b>{config.ROULETTE_MIN_PAYOUT} 💎</b>.")
 
 
 def _bet_rows(prefix: str, uid: int) -> list:
@@ -41,11 +58,11 @@ async def hub(call, state):
         f"{ui.head('diamond', 'КАЗИНО', 'Игры на удачу')}\n"
         f"{E('card')} На балансе: <b>{money(_bal(uid))}</b>\n\n"
         f"{E('diamond')} <b>Рулетка</b> — бесплатная прокрутка раз в сутки и докрутки, призы в алмазах Mobile Legends{paused(roulette.is_enabled())}\n"
-        f"{E('money')} <b>Орёл и решка</b> — угадайте сторону монеты, выигрыш ×{fmt(casino.coin_mult())}{paused(casino.is_enabled('coin'))}\n"
+        f"{E('money')} <b>Орёл и решка</b> — угадайте сторону монеты, выигрыш ×{fmt(casino.coin_mult())} в алмазах{paused(casino.is_enabled('coin'))}\n"
         f"{E('fire')} <b>Минёр</b> — открывайте клетки и вовремя забирайте выигрыш{paused(casino.is_enabled('mines'))}"
         + (f"\n{E('warn')} У вас есть незавершённая игра в «Минёр»" if mn else "") +
-        f"\n\n{E('info')} Ставки в «Орле и решке» и «Минёре» — с баланса бота, от {fmt(lo)} до {fmt(hi)} ₽. Играйте ответственно."),
-        [[ui.B("Рулетка · алмазы", "rl:home", icon="diamond", style="success")],
+        f"\n\n{E('info')} Ставки в «Орле и решке» и «Минёре» — с баланса бота, от {fmt(lo)} до {fmt(hi)} ₽, а выигрыш приходит <b>алмазами 💎</b>, не рублями. Играйте ответственно."),
+        _claim_rows(uid) + [[ui.B("Рулетка · алмазы", "rl:home", icon="diamond", style="success")],
          [ui.B("Орёл и решка", "cf:home", icon="money", style="primary"), ui.B("Минёр" + (" ▶" if mn else ""), "mn:home", icon="fire", style="primary")],
          [ui.B("Баланс", "b:home", icon="card"), ui.home_btn("Меню")]])
 
@@ -61,7 +78,8 @@ async def cf_home(call, state):
     lo, hi = casino.bet_limits()
     await ui.show(call, (f"{ui.head('money', 'ОРЁЛ И РЕШКА', 'Угадайте сторону монеты')}\n"
                          f"{E('card')} На балансе: <b>{money(_bal(uid))}</b>\n"
-                         f"{E('trophy')} Угадали — выигрыш <b>×{fmt(casino.coin_mult())}</b> от ставки. Не угадали — ставка уходит.\n"
+                         f"{E('trophy')} Угадали — выигрыш <b>×{fmt(casino.coin_mult())}</b> от ставки, выдаётся алмазами. Не угадали — ставка уходит.\n"
+                         f"{_rate_note()}\n"
                          f"{E('info')} Ставка от {fmt(lo)} до {fmt(hi)} ₽.\n\n{E('note')} Выберите ставку:"),
                   _bet_rows("cf", uid) + [[ui.back_btn("cs:home", "Казино")]])
 
@@ -77,7 +95,7 @@ async def _cf_sides(event, uid: int, bet: float) -> None:
     rows.append([ui.B("Другая ставка", "cf:home", icon="refresh"), ui.back_btn("cs:home", "Казино")])
     note = "" if bal >= bet else f"\n{E('warn')} Не хватает <b>{money(bet - bal)}</b> — пополните баланс."
     await ui.show(event, (f"{ui.head('money', 'ОРЁЛ И РЕШКА')}\n{E('card')} Ставка: <b>{money(bet)}</b> · на балансе: <b>{money(bal)}</b>\n"
-                          f"{E('trophy')} Выигрыш при победе: <b>{money(min(bet * casino.coin_mult(), casino.max_win()))}</b>{note}\n\n"
+                          f"{E('trophy')} Выигрыш при победе: <b>{casino.to_diamonds(min(bet * casino.coin_mult(), casino.max_win()))} 💎</b>{note}\n\n"
                           f"{E('note')} Выберите сторону:"), rows)
 
 
@@ -101,12 +119,12 @@ async def cf_go(call, state):
         pass
     name = casino.SIDES[res["result"]]
     if res["win"]:
-        text = (f"{ui.head('trophy', 'ВЫИГРЫШ!')}\n\n<b>🪙 {name}</b>\n\n{E('trophy')} Вы угадали! Выигрыш: <b>{money(res['payout'])}</b> "
-                f"(ставка {money(res['bet'])}).\n{E('card')} На балансе: <b>{money(res['balance'])}</b>")
+        text = (f"{ui.head('trophy', 'ВЫИГРЫШ!')}\n\n<b>🪙 {name}</b>\n\n{E('trophy')} Вы угадали! Выигрыш: <b>{res['diamonds']} 💎</b> "
+                f"(ставка {money(res['bet'])}).\n{E('card')} На балансе: <b>{money(res['balance'])}</b>\n\n{_prize_hint()}")
     else:
         text = (f"{ui.head('minus', 'НЕ УГАДАЛИ')}\n\n<b>🪙 {name}</b>\n\n{E('minus')} Ставка <b>{money(res['bet'])}</b> не сыграла. "
                 f"Удача любит настойчивых!\n{E('card')} На балансе: <b>{money(res['balance'])}</b>")
-    rows = []
+    rows = _claim_rows(uid)
     if res["balance"] >= res["bet"]:
         rows.append([ui.B("Орёл", f"cf:go:{fmt(res['bet'])}:h", icon="crown", style="success"),
                      ui.B("Решка", f"cf:go:{fmt(res['bet'])}:t", icon="shield", style="success")])
@@ -133,8 +151,9 @@ async def mn_home(call, state):
                          f"{E('card')} На балансе: <b>{money(_bal(uid))}</b>\n"
                          f"{E('game')} На поле спрятано мин: <b>{casino.mines_count()}</b>. Открывайте клетки — с каждой безопасной растёт множитель. "
                          "Попали на мину — ставка сгорает. Можно забрать выигрыш в любой момент.\n"
+                         f"{_rate_note()}\n"
                          f"{E('trophy')} Множитель по числу открытых клеток: {_ladder()} …\n"
-                         f"{E('info')} Ставка от {fmt(lo)} до {fmt(hi)} ₽. Максимальный выигрыш за игру — {money(casino.max_win())}.\n\n"
+                         f"{E('info')} Ставка от {fmt(lo)} до {fmt(hi)} ₽. Максимальный выигрыш за игру — {casino.to_diamonds(casino.max_win())} 💎.\n\n"
                          f"{E('note')} Выберите ставку:"),
                   _bet_rows("mn", uid) + [[ui.back_btn("cs:home", "Казино")]])
 
@@ -191,17 +210,17 @@ async def _board(event, g) -> None:
     head = f"{E('card')} Ставка: <b>{money(v['bet'])}</b> · мин: <b>{v['m']}</b> · открыто: <b>{n}</b>"
     if v["status"] == "active":
         if n:
-            rows.append([ui.B(f"Забрать {money(v['payout'])} · ×{fmt(v['mult'])}", f"mn:c:{v['id']}", icon="money", style="success")])
+            rows.append([ui.B(f"Забрать {v['diamonds']} 💎 · ×{fmt(v['mult'])}", f"mn:c:{v['id']}", icon="money", style="success")])
             nxt = f"\n{E('chart')} Следующая клетка: <b>×{fmt(v['next'])}</b>" if v["next"] else ""
-            body = f"{E('trophy')} Сейчас можно забрать: <b>{money(v['payout'])}</b> (×{fmt(v['mult'])}){nxt}"
+            body = f"{E('trophy')} Сейчас можно забрать: <b>{v['diamonds']} 💎</b> (×{fmt(v['mult'])}){nxt}"
         else:
             body = f"{E('note')} Откройте первую клетку. Первая безопасная даст ×{fmt(v['next'])}."
         text = f"{ui.head('fire', 'МИНЁР')}\n{head}\n{body}"
     else:
-        rows.append([ui.B("Играть ещё", "mn:home", icon="fire", style="primary"), ui.back_btn("cs:home", "Казино")])
+        rows = rows + _claim_rows(g["user_id"]) + [[ui.B("Играть ещё", "mn:home", icon="fire", style="primary"), ui.back_btn("cs:home", "Казино")]]
         if v["status"] == "cashed":
-            text = (f"{ui.head('trophy', 'ВЫИГРЫШ!')}\n{head}\n{E('trophy')} Вы забрали <b>{money(v['payout'])}</b> (×{fmt(v['mult'])}).\n"
-                    f"{E('card')} На балансе: <b>{money(_bal(g['user_id']))}</b>")
+            text = (f"{ui.head('trophy', 'ВЫИГРЫШ!')}\n{head}\n{E('trophy')} Вы забрали <b>{v['diamonds']} 💎</b> (×{fmt(v['mult'])}).\n"
+                    f"{E('card')} На балансе: <b>{money(_bal(g['user_id']))}</b>\n\n{_prize_hint()}")
         else:
             text = (f"{ui.head('minus', 'МИНА!')}\n{head}\n{E('minus')} Вы подорвались — ставка <b>{money(v['bet'])}</b> сгорела.\n"
                     f"{E('card')} На балансе: <b>{money(_bal(g['user_id']))}</b>")
@@ -255,8 +274,8 @@ async def custom_bet_apply(message, state):
 
 def _stat_line(game: str, title: str, icon: str) -> str:
     s = casino.stats(game)
-    return (f"{E(icon)} <b>{title}</b>: игр сегодня <b>{s['n_today']}</b> · ставки {money(s['bets_today'])} · выплачено {money(s['paid_today'])} · "
-            f"доход казино <b>{money(s['profit_today'])}</b> (всего {money(s['profit_total'])})")
+    return (f"{E(icon)} <b>{title}</b>: игр сегодня <b>{s['n_today']}</b> · ставки {money(s['bets_today'])} · выпало <b>{s['diamonds_today']}</b> 💎 "
+            f"(≈ {money(s['paid_today'])}) · доход казино <b>{money(s['profit_today'])}</b> (всего {money(s['profit_total'])})")
 
 
 @cb(r"^a:cs$", admin=True)
@@ -268,12 +287,14 @@ async def adm_hub(call, state):
         f"{ui.head('diamond', 'КАЗИНО · АДМИНКА')}\n"
         f"{E('diamond')} Рулетка: {'включена' if roulette.is_enabled() else 'выключена'} · шанс: ежедневная <b>{roulette.pct(roulette.win_chance('free'))}</b> / платная <b>{roulette.pct(roulette.win_chance('paid'))}</b>\n"
         f"{_stat_line('coin', 'Орёл и решка', 'money')}\n{_stat_line('mines', 'Минёр', 'fire')}\n"
-        f"{E('card')} Ставки: от {fmt(lo)} до {fmt(hi)} ₽ · макс. выигрыш {money(casino.max_win())}\n"
+        f"{E('card')} Ставки: от {fmt(lo)} до {fmt(hi)} ₽ · макс. выигрыш {money(casino.max_win())} (= {casino.to_diamonds(casino.max_win())} 💎)\n"
+        f"{E('diamond')} Курс алмаза: <b>1 💎 = {fmt(casino.diamond_rate())} ₽</b> — по нему выигрыш орла/решки и минёра переводится в алмазы\n"
         f"{E('profile')} Личных подкруток шанса: <b>{sum(len(d) for d in casino.user_overrides().values())}</b> "
         f"(игроков: {len(casino.user_overrides())})"),
         [[ui.B("Рулетка" + (f" ({pend})" if pend else ""), "a:rl", icon="diamond", style="primary")],
          [ui.B("Орёл и решка", "a:cf", icon="money", style="primary"), ui.B("Минёр", "a:mn", icon="fire", style="primary")],
          [ui.B("Шанс игроку", "a:cu", icon="profile", style="primary"), ui.B("Лимиты ставок", "a:cl", icon="card", style="primary")],
+         [ui.B("Курс алмаза", "a:cr", icon="diamond", style="primary")],
          [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
 
@@ -306,7 +327,7 @@ async def adm_coin(call, state):
         f"{ui.head('money', 'ОРЁЛ И РЕШКА · АДМИНКА')}\n"
         f"{E('pin')} Статус: <b>{'включена' if on else 'выключена'}</b>\n"
         f"{E('chart')} Шанс выигрыша: <b>{roulette.pct(casino.coin_chance())}</b> (игроку не показывается)\n"
-        f"{E('trophy')} Множитель выигрыша: <b>×{fmt(casino.coin_mult())}</b> (игрок видит)\n"
+        f"{E('trophy')} Множитель выигрыша: <b>×{fmt(casino.coin_mult())}</b> (игрок видит), выигрыш выдаётся алмазами по курсу <b>{fmt(casino.diamond_rate())} ₽ за 💎</b>\n"
         f"{E('info')} Возврат игрокам в среднем: <b>{_rtp_coin():.1f}%</b> от ставок — ниже 100% казино в плюсе\n"
         f"{_stat_line('coin', 'Сегодня', 'money')}"),
         [[ui.B("Шанс выигрыша", "a:cfc", icon="chart", style="primary"), ui.B("Множитель", "a:cfm", icon="trophy", style="primary")],
@@ -326,7 +347,7 @@ _editor("a:cfc", "adm:cf_chance", "ШАНС: ОРЁЛ И РЕШКА",
         casino.set_coin_chance, lambda v: f"Шанс выигрыша: <b>{roulette.pct(v)}</b> · возврат {_rtp_coin():.1f}%", "a:cf")
 _editor("a:cfm", "adm:cf_mult", "МНОЖИТЕЛЬ: ОРЁЛ И РЕШКА",
         lambda: (f"Сейчас: <b>×{fmt(casino.coin_mult())}</b>.\n{E('note')} Пришлите множитель, например <code>1.9</code> "
-                 "(ставка 100 ₽ → выигрыш 190 ₽). Игрок видит его на экране."),
+                 f"(ставка 100 ₽ → выигрыш на 190 ₽ в алмазах = {casino.to_diamonds(190)} 💎 по курсу {fmt(casino.diamond_rate())} ₽). Игрок видит его на экране."),
         casino.set_coin_mult, lambda v: f"Множитель: <b>×{fmt(v)}</b> · возврат {_rtp_coin():.1f}%", "a:cf")
 
 
@@ -366,8 +387,15 @@ _editor("a:mnc", "adm:mn_count", "ЧИСЛО МИН",
         casino.set_mines_count, lambda v: f"Мин на поле: <b>{v}</b> · множители: {_ladder()} …", "a:mn")
 _editor("a:cl", "adm:cs_limits", "ЛИМИТЫ СТАВОК",
         lambda: (f"Сейчас: ставка от <b>{fmt(casino.bet_limits()[0])}</b> до <b>{fmt(casino.bet_limits()[1])}</b> ₽, максимальный выигрыш за игру <b>{fmt(casino.max_win())}</b> ₽.\n"
-                 f"{E('note')} Пришлите <code>мин. ставка | макс. ставка | макс. выигрыш</code>, например <code>10 | 500 | 10000</code>."),
-        casino.set_limits, lambda v: f"Ставки: от <b>{fmt(v[0])}</b> до <b>{fmt(v[1])}</b> ₽ · максимальный выигрыш <b>{fmt(v[2])}</b> ₽", "a:cs")
+                 f"{E('note')} Пришлите <code>мин. ставка | макс. ставка | макс. выигрыш</code>, например <code>10 | 500 | 10000</code>. "
+                 "Ставки — в рублях, максимальный выигрыш — рублёвый эквивалент (выдаётся алмазами по курсу)."),
+        casino.set_limits, lambda v: f"Ставки: от <b>{fmt(v[0])}</b> до <b>{fmt(v[1])}</b> ₽ · максимальный выигрыш <b>{fmt(v[2])}</b> ₽ (= {casino.to_diamonds(v[2])} 💎)", "a:cs")
+_editor("a:cr", "adm:cs_rate", "КУРС АЛМАЗА",
+        lambda: (f"Сейчас: <b>1 💎 = {fmt(casino.diamond_rate())} ₽</b>.\n{E('note')} Пришлите, сколько рублей приходится на один алмаз, например <code>3</code>. "
+                 "По этому курсу выигрыш «Орла и решки» и «Минёра» (ставка × множитель) переводится в алмазы с округлением вниз. "
+                 f"Чем выше курс, тем меньше алмазов получит игрок. Пример: выигрыш на 190 ₽ → <b>{casino.to_diamonds(190)} 💎</b>.\n"
+                 f"{E('info')} Подберите курс так, чтобы стоимость этих алмазов для вас была ниже ставок — иначе казино в минусе. Новые игры используют новый курс."),
+        casino.set_diamond_rate, lambda v: f"Курс: <b>1 💎 = {fmt(v)} ₽</b> · выигрыш на 190 ₽ = <b>{casino.to_diamonds(190)} 💎</b>", "a:cs")
 
 
 # ───── личная подкрутка шанса ─────

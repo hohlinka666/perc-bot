@@ -198,6 +198,7 @@ NEW_COLUMNS: dict[str, dict[str, str]] = {
     "team_requests": {"decided_at": "TEXT", "decided_by": "INTEGER"},
     "player_profiles": {"game_nick": "TEXT", "updated_at": "TEXT"},
     "roulette_spins": {"kind": "TEXT DEFAULT 'free'", "price": "REAL DEFAULT 0", "batch": "INTEGER"},
+    "casino_games": {"diamonds": "INTEGER DEFAULT 0"},
     "transactions": {"kind": "TEXT DEFAULT 'admin'", "balance_after": "REAL", "ref": "TEXT"},
 }
 

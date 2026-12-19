@@ -477,8 +477,8 @@ def user_spins(uid: int, limit: int = 8):
 
 def user_day_summary(uid: int, limit: int = 7):
     """Итоги по дням: бесплатная/платные прокрутки и алмазы."""
-    return rows("""SELECT day, COUNT(*) n, SUM(kind='paid') paid, SUM(diamonds) total,
-                          GROUP_CONCAT(DISTINCT status) statuses FROM roulette_spins
+    return rows("""SELECT day, SUM(kind IN ('free','paid')) n, SUM(kind='paid') paid, SUM(kind IN ('coin','mines')) casino,
+                          SUM(diamonds) total, GROUP_CONCAT(DISTINCT status) statuses FROM roulette_spins
                    WHERE user_id=? GROUP BY day ORDER BY day DESC LIMIT ?""", (uid, limit))
 
 
@@ -502,13 +502,13 @@ def count(status: str) -> int:
 def stats() -> dict[str, Any]:
     day = today()
     return {
-        "spins_today": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE day=?", (day,))),
+        "spins_today": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE day=? AND kind IN ('free','paid')", (day,))),
         "paid_today": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE day=? AND kind='paid'", (day,))),
         "revenue_today": float(scalar("SELECT COALESCE(SUM(price),0) FROM roulette_spins WHERE day=? AND kind='paid'", (day,))),
-        "wins_today": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE day=? AND diamonds>0", (day,))),
-        "diamonds_today": int(scalar("SELECT COALESCE(SUM(diamonds),0) FROM roulette_spins WHERE day=? AND status<>'declined'", (day,))),
+        "wins_today": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE day=? AND diamonds>0 AND kind IN ('free','paid')", (day,))),
+        "diamonds_today": int(scalar("SELECT COALESCE(SUM(diamonds),0) FROM roulette_spins WHERE day=? AND kind IN ('free','paid') AND status<>'declined'", (day,))),
         "free_spent_today": spent_today(day),
-        "spins_total": int(scalar("SELECT COUNT(*) FROM roulette_spins")),
+        "spins_total": int(scalar("SELECT COUNT(*) FROM roulette_spins WHERE kind IN ('free','paid')")),
         "revenue_total": float(scalar("SELECT COALESCE(SUM(price),0) FROM roulette_spins WHERE kind='paid'")),
         "issued_total": int(scalar("SELECT COALESCE(SUM(diamonds),0) FROM roulette_spins WHERE status='issued'")),
         "pending": count("pending"),

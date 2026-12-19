@@ -8,6 +8,10 @@
 * Виды шансов: ``free`` — ежедневная рулетка, ``paid`` — платная рулетка, ``coin`` — орёл и решка, ``mines`` — минёр.
   Для игрока рулетка — одна игра; разделение нужно только админу.
 * Экономика: множитель орла/решки и «комиссия» минёра задаются админом, лимиты — максимальная ставка и максимальный выигрыш.
+* Ставка в «Орле и решке» и «Минёре» списывается с рублёвого баланса, а ВЫИГРЫШ выдаётся алмазами Mobile Legends, а не рублями.
+  Выигрыш считается в рублёвом эквиваленте (ставка × множитель, с ограничением максимального выигрыша) и переводится в алмазы
+  по курсу «₽ за 1 💎» (настройка админа). Алмазы попадают в ту же очередь призов, что и у рулетки (``roulette_spins``):
+  игрок присылает Game ID + Server ID, админ пополняет аккаунт вручную. На рублёвый баланс игрок ничего не получает.
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ SIDES = {"h": "Орёл", "t": "Решка"}
 DEFAULT_MIN_BET, DEFAULT_MAX_BET, DEFAULT_MAX_WIN = 10.0, 500.0, 10_000.0
 DEFAULT_COIN_CHANCE, DEFAULT_COIN_MULT = 50.0, 1.9
 DEFAULT_MINES, DEFAULT_EDGE, DEFAULT_LUCK = 3, 5.0, 100.0
+DEFAULT_DIAMOND_RATE = 3.0          # ₽ за 1 💎 при переводе рублёвого выигрыша в алмазы
 
 
 def fmt(v: float) -> str:
@@ -134,7 +139,7 @@ def max_win() -> float:
 
 
 def set_limits(text: str) -> tuple[float, float, float]:
-    """``мин | макс ставка | макс выигрыш`` в рублях."""
+    """``мин | макс ставка | макс выигрыш``: ставки в рублях, выигрыш — рублёвый эквивалент (выдаётся алмазами по курсу)."""
     parts = [x.strip().replace(",", ".") for x in re.split(r"[|;/]", text or "")]
     try:
         lo, hi, win = (float(x) for x in parts)
@@ -174,6 +179,42 @@ def toggle(game: str) -> bool:
     return new
 
 
+# ───────────────────────── выигрыш в алмазах ─────────────────────────
+
+def diamond_rate() -> float:
+    """Сколько рублей стоит один алмаз при переводе выигрыша (₽ за 💎)."""
+    v = _num("casino_diamond_rate", DEFAULT_DIAMOND_RATE)
+    return v if v > 0 else DEFAULT_DIAMOND_RATE
+
+
+def set_diamond_rate(text: str) -> float:
+    t = (text or "").strip().replace(",", ".").replace(" ", "").replace("₽", "")
+    if not re.fullmatch(r"\d{1,3}(\.\d{1,2})?", t) or not (0.1 <= float(t) <= 500):
+        raise ServiceError("Курс — сколько рублей приходится на 1 💎, число от 0.1 до 500, например 3.")
+    set_setting("casino_diamond_rate", t)
+    return float(t)
+
+
+def to_diamonds(rub: float, rate: float | None = None) -> int:
+    """Рублёвый эквивалент выигрыша → целое число алмазов (округление вниз, но победа даёт минимум 1 💎)."""
+    if rub <= 0:
+        return 0
+    rate = diamond_rate() if rate is None else rate
+    return max(1, int((rub + 1e-9) // rate))
+
+
+def _award(c, uid: int, kind: str, diamonds: int, title: str) -> None:
+    """Записывает выигрыш алмазами в общую очередь призов (как выигрыш рулетки): дальше игрок присылает Game ID."""
+    c.execute("INSERT INTO roulette_spins(user_id,day,diamonds,status,kind,price,created_at) VALUES(?,?,?,?,?,0,?)",
+              (uid, roulette_today(), diamonds, "need_id", kind, now()))
+    c.execute("INSERT INTO events(user_id,kind,title,text,created_at) VALUES(?,?,?,?,?)",
+              (uid, "roulette", f"{title}: выигрыш", f"Выпало {diamonds} 💎. Укажите игровой ID, чтобы получить приз.", now()))
+
+
+def roulette_today() -> str:
+    return duels.msk_now().strftime("%Y-%m-%d")
+
+
 # ───────────────────────── Орёл и решка ─────────────────────────
 
 def coin_chance() -> float:
@@ -193,7 +234,7 @@ def set_coin_chance(text: str) -> float:
 def set_coin_mult(text: str) -> float:
     t = (text or "").strip().replace(",", ".").lower().lstrip("x×")
     if not re.fullmatch(r"\d{1,2}(\.\d{1,2})?", t) or not (1.01 <= float(t) <= 50):
-        raise ServiceError("Множитель — число от 1.01 до 50, например 1.9 (ставка 100 ₽ → выигрыш 190 ₽).")
+        raise ServiceError("Множитель — число от 1.01 до 50, например 1.9 (ставка 100 ₽ → выигрыш на 190 ₽ в алмазах по текущему курсу).")
     set_setting("coin_mult", t)
     return float(t)
 
@@ -210,15 +251,16 @@ def coin_flip(uid: int, bet: float, side: str) -> dict[str, Any]:
             c.execute("BEGIN IMMEDIATE")
         _adjust(c, uid, -bet, "casino", "Орёл и решка: ставка")
         win = _rng.random() * 100.0 < chance(uid, "coin", coin_chance())
-        payout = min(round(bet * coin_mult(), 2), max_win()) if win else 0.0
-        if payout:
-            _adjust(c, uid, payout, "casino", "Орёл и решка: выигрыш")
+        payout = min(round(bet * coin_mult(), 2), max_win()) if win else 0.0     # рублёвый эквивалент
+        diamonds = to_diamonds(payout)
+        if diamonds:
+            _award(c, uid, "coin", diamonds, "Орёл и решка")                      # выигрыш — алмазы, не рубли
         result = side if win else ("t" if side == "h" else "h")
         ts = now()
-        c.execute("INSERT INTO casino_games(user_id,game,bet,status,payout,state,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?)",
-                  (uid, "coin", bet, "won" if win else "lost", payout, json.dumps({"pick": side, "result": result}), ts, ts))
+        c.execute("INSERT INTO casino_games(user_id,game,bet,status,payout,diamonds,state,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (uid, "coin", bet, "won" if win else "lost", payout, diamonds, json.dumps({"pick": side, "result": result}), ts, ts))
         bal = c.execute("SELECT balance FROM users WHERE user_id=?", (uid,)).fetchone()["balance"]
-    return {"win": win, "bet": bet, "payout": payout, "pick": side, "result": result, "balance": bal}
+    return {"win": win, "bet": bet, "payout": payout, "diamonds": diamonds, "pick": side, "result": result, "balance": bal}
 
 
 # ───────────────────────── Минёр ─────────────────────────
@@ -282,8 +324,10 @@ def mines_view(g) -> dict[str, Any]:
     n = len(st["open"])
     m = st["m"]
     k = mult(n, m, st["edge"]) if n else 0.0
+    payout = g["payout"] if g["status"] != "active" else min(round(g["bet"] * k, 2), max_win())
+    diamonds = int(g["diamonds"] or 0) if g["status"] != "active" else to_diamonds(payout)
     return {"id": g["id"], "bet": g["bet"], "status": g["status"], "m": m, "open": st["open"], "mines": st.get("mines", []),
-            "mult": k, "payout": g["payout"] if g["status"] != "active" else min(round(g["bet"] * k, 2), max_win()),
+            "mult": k, "payout": payout, "diamonds": diamonds,
             "next": mult(n + 1, m, st["edge"]) if n < GRID - m else None, "boom": st.get("boom")}
 
 
@@ -318,10 +362,11 @@ def _finish(c, g, st: dict[str, Any], status: str, payout: float):
         st["mines"] = [st["boom"]] + _rng.sample(pool, st["m"] - 1)
     else:
         st["mines"] = _rng.sample(unopened, st["m"])
-    if payout:
-        _adjust(c, g["user_id"], payout, "casino", "Минёр: выигрыш")
-    c.execute("UPDATE casino_games SET status=?, payout=?, state=?, finished_at=? WHERE id=?",
-              (status, payout, json.dumps(st), now(), g["id"]))
+    diamonds = to_diamonds(payout)
+    if diamonds:
+        _award(c, g["user_id"], "mines", diamonds, "Минёр")                     # выигрыш — алмазы, не рубли
+    c.execute("UPDATE casino_games SET status=?, payout=?, diamonds=?, state=?, finished_at=? WHERE id=?",
+              (status, payout, diamonds, json.dumps(st), now(), g["id"]))
     return c.execute("SELECT * FROM casino_games WHERE id=?", (g["id"],)).fetchone()
 
 
@@ -372,10 +417,12 @@ def mines_cashout(uid: int, gid: int):
 def stats(game: str) -> dict[str, float]:
     day = duels.msk_now().strftime("%Y-%m-%d")
     def agg(where: str, args: tuple):
-        r = row(f"SELECT COUNT(*) n, COALESCE(SUM(bet),0) bets, COALESCE(SUM(payout),0) paid FROM casino_games WHERE game=? AND status<>'active'{where}", (game, *args))
-        return int(r["n"]), float(r["bets"]), float(r["paid"])
-    n, bets, paid = agg(" AND substr(created_at,1,10)=?", (day,))
-    nt, bt, pt = agg("", ())
-    return {"n_today": n, "bets_today": bets, "paid_today": paid, "profit_today": bets - paid,
-            "n_total": nt, "bets_total": bt, "paid_total": pt, "profit_total": bt - pt,
+        r = row(f"SELECT COUNT(*) n, COALESCE(SUM(bet),0) bets, COALESCE(SUM(payout),0) paid, COALESCE(SUM(diamonds),0) dia "
+                f"FROM casino_games WHERE game=? AND status<>'active'{where}", (game, *args))
+        return int(r["n"]), float(r["bets"]), float(r["paid"]), int(r["dia"])
+    n, bets, paid, dia = agg(" AND substr(created_at,1,10)=?", (day,))
+    nt, bt, pt, dt_ = agg("", ())
+    # paid — рублёвый эквивалент выплат (в алмазах они выдаются по курсу на момент игры), diamonds — сколько алмазов выпало
+    return {"n_today": n, "bets_today": bets, "paid_today": paid, "diamonds_today": dia, "profit_today": bets - paid,
+            "n_total": nt, "bets_total": bt, "paid_total": pt, "diamonds_total": dt_, "profit_total": bt - pt,
             "active": int(scalar("SELECT COUNT(*) FROM casino_games WHERE game=? AND status='active'", (game,)))}

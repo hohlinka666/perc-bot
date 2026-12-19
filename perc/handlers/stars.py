@@ -167,7 +167,8 @@ async def gift_proof(message, state):
 
 def gift_card(g) -> str:
     desc = esc(g["description"] or "—")
-    body = (f"{ui.head('gift', f'ПОДАРОК #{g['id']}')}\n{E('profile')} {user_label(services.get_user(g['user_id']))}\n"
+    gid = g["id"]
+    body = (f"{ui.head('gift', f'ПОДАРОК #{gid}')}\n{E('profile')} {user_label(services.get_user(g['user_id']))}\n"
             f"{E('pin')} Статус: <b>{ui.status(g['status'])}</b> · {dt(g['created_at'])}\n"
             f"{E('note')} {desc[:500] if g['proof_file_id'] else desc}")
     if g["proof_file_id"]:

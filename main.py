@@ -53,6 +53,7 @@ async def main() -> None:
             log.warning("Не удалось задать команды админу %s: %s", admin, exc)
 
     log.info("PERC BOT @%s запущен", me.username)
+    log.info("Сборка: оплата звёздами и подарки/NFT — включены (модуль perc.stars загружен: %s)", bool(routing.PAYMENT_ROUTES))
     job = asyncio.create_task(scheduler.run())
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())

@@ -5,7 +5,7 @@ Telegram-бот турниров PERC (aiogram 3 + SQLite). Чёрный пре�
 
 ## Запуск
 
-1. Python **3.12+**.
+1. Python **3.11+**.
 2. `pip install -r requirements.txt`
 3. `cp .env.example .env` и заполните `BOT_TOKEN` и `ADMIN_IDS` (свой Telegram ID, несколько — через запятую).
 4. Добавьте бота **администратором** в канал `@moveperc` и чат `@percmlbbchat` (иначе проверка подписки невозможна).

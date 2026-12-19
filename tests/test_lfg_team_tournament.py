@@ -167,3 +167,29 @@ def test_solo_tournament_needs_only_nick_and_lane(world):
         assert "ЗАЯВКА ОТПРАВЛЕНА" in plain(w.text(B))
 
     run(go())
+
+
+def test_disqualify_team_application_blocks_reapply(world):
+    w = world
+
+    async def go():
+        await team_with_captain(w)
+        tid = services.create_tournament("Cup", "Описание турнира", "20 декабря", "5×5", "8 команд", "10 000 ₽", "Правила", None)
+        aid = services.register_team(tid, A)
+        services.resolve_application(aid, True, ADMIN)           # чат команды подставляется сам
+        a = services.disqualify_application(aid, ADMIN, "нарушение правил")
+        assert a["status"] == "disqualified" and a["dq_reason"] == "нарушение правил"
+        with pytest.raises(services.ServiceError):
+            services.disqualify_application(aid, ADMIN, "повтор")   # дважды нельзя
+        with pytest.raises(services.ServiceError):
+            services.register_team(tid, A)                          # дисквалифицированным заявка недоступна
+
+    run(go())
+
+
+def test_no_technical_prefixes_in_texts():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent / "perc"
+    for p in root.rglob("*.py"):
+        src = p.read_text(encoding="utf-8")
+        assert "PERC |" not in src and "PERC | " not in src, p

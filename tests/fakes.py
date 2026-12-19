@@ -70,6 +70,11 @@ class FakeBot:
     async def send_photo(self, chat_id, photo, caption=None, reply_markup=None, parse_mode=None, **kw):
         return self._new(chat_id, caption or "", reply_markup, photo=photo)
 
+    async def send_invoice(self, chat_id, title, description, payload, currency, prices, **kw):
+        self.invoices = getattr(self, "invoices", [])
+        self.invoices.append({"chat_id": chat_id, "payload": payload, "currency": currency, "prices": prices})
+        return self._new(chat_id, f"[invoice] {title}", None)
+
     async def send_document(self, chat_id, document, **kw):
         return self._new(chat_id, "[document]", None)
 

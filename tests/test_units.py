@@ -166,3 +166,13 @@ def test_unique_constraints_prevent_duplicates(world):
         services.resolve_join(rid, A, True)
     with pytest.raises(ServiceError):
         services.request_join(tid, 3002)                                                 # уже в команде
+
+
+def test_review_cooldown_early_check():
+    import pytest
+    from perc import reviews, services
+    services.ensure_user(4242, "u", "User") if hasattr(services, "ensure_user") else None
+    reviews.check_cooldown(4242)  # нет отзывов — можно
+    reviews.create_review(4242, "Отличные турниры, всё чётко", True)
+    with pytest.raises(services.ServiceError):
+        reviews.check_cooldown(4242)

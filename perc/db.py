@@ -156,6 +156,11 @@ CREATE TABLE IF NOT EXISTS lfg_posts(
   positions TEXT, requirements TEXT, status TEXT DEFAULT 'published',
   chat_message_id INTEGER, created_at TEXT, closed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS roulette_spins(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, day TEXT NOT NULL, diamonds INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'miss', game_id TEXT, server_id TEXT, admin_id INTEGER, note TEXT,
+  created_at TEXT, claimed_at TEXT, decided_at TEXT
+);
 CREATE TABLE IF NOT EXISTS reviews(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, anonymous INTEGER DEFAULT 0,
   status TEXT DEFAULT 'pending', chat_message_id INTEGER, error TEXT, created_at TEXT
@@ -188,6 +193,7 @@ NEW_COLUMNS: dict[str, dict[str, str]] = {
     },
     "team_requests": {"decided_at": "TEXT", "decided_by": "INTEGER"},
     "player_profiles": {"game_nick": "TEXT", "updated_at": "TEXT"},
+    "roulette_spins": {"kind": "TEXT DEFAULT 'free'", "price": "REAL DEFAULT 0", "batch": "INTEGER"},
     "transactions": {"kind": "TEXT DEFAULT 'admin'", "balance_after": "REAL", "ref": "TEXT"},
 }
 
@@ -203,6 +209,10 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_gift_pending ON gift_requests(user_id) WHERE status='pending'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_duel_entry ON duel_entries(duel_id, user_id) WHERE status IN ('paid','dq')",
     "CREATE INDEX IF NOT EXISTS ix_duel_entries ON duel_entries(duel_id, status)",
+    "DROP INDEX IF EXISTS ux_roulette_user_day",          # раньше была одна прокрутка в сутки, теперь есть платные
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_roulette_free_day ON roulette_spins(user_id, day) WHERE kind='free'",
+    "CREATE INDEX IF NOT EXISTS ix_roulette_batch ON roulette_spins(batch)",
+    "CREATE INDEX IF NOT EXISTS ix_roulette_day ON roulette_spins(day, status)",
     "CREATE INDEX IF NOT EXISTS ix_lfg_team ON lfg_posts(team_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_events_user ON events(user_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_tx_user ON transactions(user_id, id)",

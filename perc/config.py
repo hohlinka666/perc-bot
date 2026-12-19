@@ -92,4 +92,11 @@ DUEL_CLOSE = os.getenv("DUEL_CLOSE", "19:00").strip()   # время МСК
 # Сколько секунд администратор может ответить реквизитами, прежде чем бот выдаст случайные из пула.
 REQUISITES_WAIT = int(_float("REQUISITES_WAIT", 300))
 
+# Ежедневная рулетка с алмазами Mobile Legends (дальше включается/настраивается в админ-панели).
+ROULETTE_ENABLED = os.getenv("ROULETTE_ENABLED", "1").strip() not in ("0", "false", "no", "")
+# Максимум алмазов, которые рулетка может разыграть за сутки (МСК). 0 — без ограничения.
+ROULETTE_BUDGET = int(_float("ROULETTE_BUDGET", 500))
+# Цена одной платной прокрутки (₽ с баланса бота). Пакеты: 1, 5 и 10 прокруток.
+ROULETTE_PRICE = _float("ROULETTE_PRICE", 25)
+
 PAGE_SIZE = 6

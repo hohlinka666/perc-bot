@@ -9,7 +9,7 @@ from ..util import dt, esc, money, parse_amount, signed_money
 
 KIND = {"topup": "Пополнение", "withdraw_hold": "Вывод (резерв суммы)", "refund": "Возврат", "prize": "Призовые",
         "duel_fee": "Взнос за турнир 1v1", "duel_prize": "Приз за турнир 1v1", "duel_refund": "Возврат взноса 1v1",
-        "referral": "Награда за реферала", "admin": "Корректировка администратором", "bonus": "Бонус"}
+        "referral": "Награда за реферала", "stars": "Оплата звёздами", "gift": "Зачисление за подарок", "admin": "Корректировка администратором", "bonus": "Бонус"}
 
 
 def _kind(k: str | None) -> str:
@@ -44,6 +44,7 @@ async def balance_home(call, state):
         f"\n{E('history')} <b>Последние операции</b>\n{hist}"),
         [[ui.B("Моя заявка на пополнение" if open_top else "Пополнить", f"b:tp:{open_top['id']}" if open_top else "b:topup", icon="download", style="success"),
           ui.B("Вывести", "b:wd", icon="upload", style="primary")],
+         [ui.B("Оплатить звёздами", "b:stars", icon="star", style="success"), ui.B("Подарки / NFT", "b:gifts", icon="gift", style="success")],
          [ui.B("Вся история операций", "b:hist:0", icon="history")],
          [ui.home_btn()]])
 

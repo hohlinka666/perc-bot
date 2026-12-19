@@ -204,13 +204,14 @@ async def admin_cmd(message, state):
 
 
 async def _admin_home(event) -> None:
-    from .. import duels, lfg, reviews
+    from .. import duels, lfg, reviews, stars
     c = services.admin_counters()
     inbox = c["apps"] + c["teams"] + c["pay"]
     d = duels.ensure_today()
     duel_line = (f"{E('sword')} 1v1 сегодня: <b>{duels.seats_taken(d['id'])}/{d['slots']}</b> · {duels.phase_label(d)}" if d
                  else f"{E('sword')} 1v1: ежедневные турниры отключены")
     failed = reviews.count_reviews("failed")
+    gifts_wait = stars.count_gifts("pending")
     await ui.show(event, (
         f"{ui.head('admin', 'АДМИН-ПАНЕЛЬ')}\n"
         f"{E('bell')} Ожидают решения: заявки на турниры <b>{c['apps']}</b> · команды <b>{c['teams']}</b> · платежи <b>{c['pay']}</b>\n"
@@ -221,6 +222,7 @@ async def _admin_home(event) -> None:
          [ui.B("Турнир 1v1", "a:duels", icon="sword", style="primary"), ui.B("Команды", "a:teams:approved:0", icon="team", style="primary")],
          [ui.B("Пользователи", "a:users:0", icon="profile", style="primary"), ui.B("Баланс", "a:bal", icon="card", style="primary")],
          [ui.B("Реквизиты", "a:req", icon="wallet", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
+         [ui.B("Звёзды и подарки" + _badge(gifts_wait), "a:sg", icon="star", style="primary")],
          [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
          [ui.home_btn("Профиль")]])

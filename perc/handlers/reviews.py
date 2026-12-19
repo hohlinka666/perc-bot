@@ -61,6 +61,7 @@ async def reviews_home(call, state):
 
 @cb(r"^rv:new$")
 async def review_new(call, state):
+    reviews.check_cooldown(call.from_user.id)
     await state.set_state("rv:text")
     await ui.show(call, (f"{ui.head('edit', 'НОВЫЙ ОТЗЫВ', 'Шаг 1 из 2')}\n{E('note')} Напишите отзыв <b>одним сообщением</b> "
                          f"({reviews.MIN_LEN}–{reviews.MAX_LEN} символов)."), [[ui.cancel_btn("rv:home")]])

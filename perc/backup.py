@@ -19,7 +19,12 @@ def make_snapshot() -> Path:
     """Копия базы через sqlite backup API: целостная, без блокировки работы бота."""
     from .duels import MSK
     stamp = datetime.now(MSK).strftime("%Y%m%d-%H%M")
-    path = Path(tempfile.mkdtemp(prefix="perc_backup_")) / f"perc-{stamp}.sqlite3"
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="perc_backup_"))
+    except OSError:                      # на хостинге с read-only /tmp берём папку данных бота
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix="perc_backup_", dir=str(config.DATA_DIR)))
+    path = folder / f"perc-{stamp}.sqlite3"
     src = sqlite3.connect(str(config.DB_PATH), timeout=30)
     dst = sqlite3.connect(str(path))
     try:
@@ -38,8 +43,13 @@ def _document(path: Path):
         return path
 
 
+LAST_ERROR = ""
+
+
 async def send_backup(chat_id: int, auto: bool = False) -> bool:
-    """Делает снимок и отправляет файл. Возвращает True при успехе. Временный файл всегда удаляется."""
+    """Делает снимок и отправляет файл. Возвращает True при успехе (причина неудачи — в LAST_ERROR). Временный файл всегда удаляется."""
+    global LAST_ERROR
+    LAST_ERROR = ""
     path = None
     try:
         path = make_snapshot()
@@ -52,7 +62,8 @@ async def send_backup(chat_id: int, auto: bool = False) -> bool:
                    "Храните файл в надёжном месте: в нём балансы и данные игроков.")
         await app.bot.send_document(chat_id, _document(path), caption=caption)
         return True
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        LAST_ERROR = f"{type(exc).__name__}: {exc}"[:300]
         log.exception("Не удалось отправить резервную копию в %s", chat_id)
         return False
     finally:

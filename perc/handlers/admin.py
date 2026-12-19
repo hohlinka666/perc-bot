@@ -1016,6 +1016,20 @@ async def bal_reason_input(message, state):
                   [[ui.B("Профиль", f"a:user:{uid}", icon="profile")], [ui.back_btn("a:bal", "Баланс")]])
 
 
+@cmd("backup", admin=True)
+async def backup_cmd(message, state):
+    from .. import backup
+    ok = await backup.send_backup(message.from_user.id)
+    if not ok:
+        await ui.show(message, f"{E('warn')} <b>Не удалось отправить копию базы.</b>\nПричина: <code>{esc(backup.LAST_ERROR or 'неизвестна')}</code>",
+                      [[ui.B("Админ-панель", ADM_HOME, icon="admin")]])
+    else:
+        try:
+            await app.bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 @cmd("pay", admin=True)
 async def pay_cmd(message, state):
     parts = (message.text or "").split(maxsplit=3)

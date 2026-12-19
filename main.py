@@ -47,7 +47,7 @@ async def main() -> None:
         try:
             await bot.set_my_commands(
                 [BotCommand(command="start", description="Профиль и главное меню"), BotCommand(command="admin", description="Админ-панель"),
-                 BotCommand(command="pay", description="Начислить/списать баланс"), BotCommand(command="emojis", description="Состояние premium-эмодзи"),
+                 BotCommand(command="pay", description="Начислить/списать баланс"), BotCommand(command="backup", description="Копия базы данных"), BotCommand(command="emojis", description="Состояние premium-эмодзи"),
                  BotCommand(command="help", description="Справка")], scope=BotCommandScopeChat(chat_id=admin))
         except Exception as exc:  # noqa: BLE001
             log.warning("Не удалось задать команды админу %s: %s", admin, exc)

@@ -55,10 +55,26 @@ async def main() -> None:
     log.info("PERC BOT @%s запущен", me.username)
     log.info("Сборка: оплата звёздами и подарки/NFT — включены (модуль perc.stars загружен: %s)", bool(routing.PAYMENT_ROUTES))
     job = asyncio.create_task(scheduler.run())
+    web_runner = None
+    if config.WEBAPP_URL:
+        if not config.WEBAPP_URL.startswith("https://"):
+            log.warning("WEBAPP_URL должен начинаться с https:// — Telegram не откроет Mini App по другому адресу")
+        from perc.web import server
+        from aiogram.types import MenuButtonWebApp, WebAppInfo
+        try:
+            web_runner = await server.start()
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="PERC", web_app=WebAppInfo(url=config.WEBAPP_URL)))
+            log.info("Mini App включён: %s", config.WEBAPP_URL)
+        except Exception as exc:  # noqa: BLE001
+            log.error("Mini App не запущен (бот продолжает работать): %s", exc)
+    else:
+        log.info("Mini App выключен: задайте WEBAPP_URL в .env, чтобы включить")
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         job.cancel()
+        if web_runner is not None:
+            await web_runner.cleanup()
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ class B:
     data: str | None = None
     url: str | None = None
     icon: str | None = None
+    web_app: str | None = None   # адрес Mini App: кнопка открывает веб-апп прямо в Telegram
     style: str | None = None   # primary | success | danger
 
 
@@ -50,7 +51,13 @@ def _make_button(b: B, icons: bool) -> Any:
             label = f"{emoji.fallback(b.icon)} {b.text}"
     if b.style:
         kwargs["style"] = b.style
-    if b.url:
+    if b.web_app:
+        try:
+            from aiogram.types import WebAppInfo
+            kwargs["web_app"] = WebAppInfo(url=b.web_app)
+        except ImportError:          # тесты без aiogram
+            kwargs["web_app"] = {"url": b.web_app}
+    elif b.url:
         kwargs["url"] = b.url
     else:
         kwargs["callback_data"] = b.data or "noop"

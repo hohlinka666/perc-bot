@@ -101,4 +101,10 @@ ROULETTE_PRICE = _float("ROULETTE_PRICE", 25)
 # С какой суммы алмазов проводится вывод призов (показывается игрокам в рулетке).
 ROULETTE_MIN_PAYOUT = int(_float("ROULETTE_MIN_PAYOUT", 35))
 
+# Telegram Mini App (веб-апп). WEBAPP_URL — публичный HTTPS-адрес, на который реверс-прокси ведёт к WEBAPP_HOST:WEBAPP_PORT.
+# Пусто — веб-апп отключён. Подробности — README, раздел «Веб-апп».
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+WEBAPP_HOST = os.getenv("WEBAPP_HOST", "0.0.0.0").strip()
+WEBAPP_PORT = int(_float("WEBAPP_PORT", 8080))
+
 PAGE_SIZE = 6

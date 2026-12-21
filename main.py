@@ -38,13 +38,6 @@ async def main() -> None:
     @dp.error()
     async def on_error(event):
         log.exception("Необработанная ошибка: %s", event.exception)
-        # команда не должна молчать: пользователь, написавший боту, получает ответ вместо тишины
-        msg = getattr(event.update, "message", None)
-        if msg is not None and msg.chat.type == "private":
-            try:
-                await bot.send_message(msg.chat.id, "⚠️ Что-то пошло не так. Попробуйте ещё раз через минуту — отправьте /start.")
-            except Exception:  # noqa: BLE001
-                pass
         return True
 
     await bot.set_my_commands([BotCommand(command="start", description="Профиль и главное меню"),
@@ -66,9 +59,9 @@ async def main() -> None:
     if config.WEBAPP_URL:
         if not config.WEBAPP_URL.startswith("https://"):
             log.warning("WEBAPP_URL должен начинаться с https:// — Telegram не откроет Mini App по другому адресу")
+        from perc.web import server
+        from aiogram.types import MenuButtonWebApp, WebAppInfo
         try:
-            from perc.web import server
-            from aiogram.types import MenuButtonWebApp, WebAppInfo
             web_runner = await server.start()
             await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="PERC", web_app=WebAppInfo(url=config.WEBAPP_URL)))
             log.info("Mini App включён: %s", config.WEBAPP_URL)

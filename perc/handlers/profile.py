@@ -19,7 +19,7 @@ _pending_lfg: dict[int, int] = {}
 
 def menu_rows(uid: int):
     rows = []
-    if config.WEBAPP_URL:
+    if ui.webapp_ok(config.WEBAPP_URL):
         rows.append([ui.B("Открыть приложение", icon="diamond", style="success", web_app=config.WEBAPP_URL)])
     rows += [
         [ui.B("Турниры", "t:list:0", icon="trophy", style="primary"), ui.B("Команды", "tm:home", icon="team", style="primary")],

@@ -69,10 +69,22 @@ def _make_button(b: B, icons: bool) -> Any:
     return InlineKeyboardButton(**kwargs)
 
 
+_webapp_blocked = False   # Telegram отклонил кнопку Mini App — до перезапуска показываем меню без неё
+
+
+def webapp_ok(url: str | None) -> bool:
+    """Кнопку Mini App можно показывать: адрес https:// и Telegram её ещё не отклонял."""
+    return bool(url) and url.lower().startswith("https://") and not _webapp_blocked
+
+
 def render(rows: Rows | None, icons: bool = True):
     if not rows:
         return None
-    grid = [[_make_button(b, icons) for b in row] for row in rows if row]
+    # кнопка Mini App с неподходящим адресом ломает ВСЁ сообщение (Telegram отвечает BUTTON_URL_INVALID) — такие кнопки не отправляем
+    grid = [[_make_button(b, icons) for b in row if not b.web_app or webapp_ok(b.web_app)] for row in rows if row]
+    grid = [row for row in grid if row]
+    if not grid:
+        return None
     try:
         from aiogram.types import InlineKeyboardMarkup
     except ImportError:
@@ -152,6 +164,14 @@ def _emoji_error(exc: Exception) -> bool:
     return any(k in s for k in _EMOJI_ERR)
 
 
+_WEBAPP_ERR = ("button_url_invalid", "button_type_invalid", "web_app", "webapp")
+
+
+def _webapp_error(exc: Exception) -> bool:
+    s = str(exc).lower()
+    return any(k in s for k in _WEBAPP_ERR)
+
+
 def _not_modified(exc: Exception) -> bool:
     return "message is not modified" in str(exc).lower()
 
@@ -162,6 +182,12 @@ async def _try(factory):
     try:
         return await factory(plain)
     except Exception as exc:  # noqa: BLE001
+        global _webapp_blocked
+        if not _webapp_blocked and _webapp_error(exc):       # раньше проверки эмодзи: «button_» подходит под обе
+            _webapp_blocked = True
+            log.error("Telegram отклонил кнопку Mini App (%s). Проверьте WEBAPP_URL: нужен рабочий https-адрес с доменом. "
+                      "Меню показываю без кнопки приложения.", exc)
+            return await factory(plain)
         if not plain and _emoji_error(exc):
             log.warning("Telegram отклонил premium-эмодзи (%s) — повтор с обычными", exc)
             emoji.report_failure()

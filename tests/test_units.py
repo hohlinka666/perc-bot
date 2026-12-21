@@ -93,10 +93,12 @@ def test_emoji_resolution_and_fallback():
     assert emoji.icon_id("team") == "222" and emoji.icon_id("ok") == "333"
     assert emoji.strip_custom(emoji.E("trophy")) == "🏆"
     # кнопка: id вместо эмодзи в подписи; запасной режим — эмодзи в подписи
-    b = ui.render([[ui.B("Турниры", "t:list:0", icon="trophy", style="primary")]])
-    btn = b["inline_keyboard"][0][0]
+    def first(markup):          # с настоящим aiogram — объект, без него — словарь
+        btn = (markup["inline_keyboard"] if isinstance(markup, dict) else markup.inline_keyboard)[0][0]
+        return btn if isinstance(btn, dict) else btn.model_dump(exclude_none=True)
+    btn = first(ui.render([[ui.B("Турниры", "t:list:0", icon="trophy", style="primary")]]))
     assert btn["icon_custom_emoji_id"] == "111" and btn["text"] == "Турниры" and btn["style"] == "primary"
-    b2 = ui.render([[ui.B("Турниры", "t:list:0", icon="trophy")]], icons=False)["inline_keyboard"][0][0]
+    b2 = first(ui.render([[ui.B("Турниры", "t:list:0", icon="trophy")]], icons=False))
     assert b2["text"] == "🏆 Турниры" and "icon_custom_emoji_id" not in b2
     emoji.set_enabled(False)
     assert emoji.E("trophy") == "🏆"
@@ -199,7 +201,7 @@ def test_backup_command_sends_file_to_admin_and_daily_once(world, monkeypatch):
     sent = []
 
     async def fake_doc(chat_id, document, **kw):
-        sent.append((chat_id, str(document), kw.get("caption")))
+        sent.append((chat_id, document, kw.get("caption")))
 
     async def go():
         await onboard(world, A, "Alice")
@@ -207,7 +209,7 @@ def test_backup_command_sends_file_to_admin_and_daily_once(world, monkeypatch):
         world.subscribe(ADMIN)
         world.bot.send_document = fake_doc
         await world.say(ADMIN, "/backup")
-        assert sent and sent[0][0] == ADMIN and sent[0][1].endswith(".sqlite3")
+        assert sent and sent[0][0] == ADMIN and ".sqlite3" in getattr(sent[0][1], "filename", sent[0][1])
         # обычный пользователь копию получить не может
         n = len(sent)
         await world.say(A, "/backup")

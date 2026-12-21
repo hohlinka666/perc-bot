@@ -10,6 +10,7 @@
       h('div', { class: 'card card--flush' }, h('div', { class: 'list' },
         item('wallet', 'Баланс', rub(S.user.balance), '#/more/balance'), item('gift', 'Рефералы', 'Приглашайте друзей и получайте бонус', '#/more/refs'),
         item('clock', 'История', 'События по вашему аккаунту', '#/more/history'), item('chat', 'Поддержка', 'Напишите администраторам', '#/more/support'))),
+      P.themeCard(),
       S.admin ? h('div', { class: 'card card--flush' }, h('div', { class: 'list' }, item('shield', 'Админ-панель', 'Заявки, игроки, настройки казино', '#/admin'))) : null,
       h('div', { class: 'card card--flush' }, h('div', { class: 'list' },
         h('a', { class: 'item', href: S.config.channel_url, onclick: (e) => { e.preventDefault(); P.openTg(S.config.channel_url); } }, h('span', { class: 'item__ico' }, ic('spark')), h('span', { class: 'item__main' }, h('span', { class: 'item__t' }, 'Канал PERC')), ic('chev', 'chev')),

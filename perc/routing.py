@@ -57,6 +57,8 @@ PAYMENT_ROUTES: list[Handler] = []
 CB_ROUTES: list[CbRoute] = []
 CMD_ROUTES: list[CmdRoute] = []
 MSG_ROUTES: list[MsgRoute] = []
+GROUP_MSG_ROUTES: list[Handler] = []                       # текстовые сообщения в группах (игровой чат)
+GROUP_CB_ROUTES: list[tuple[re.Pattern, Handler]] = []     # кнопки под сообщениями в группах
 
 
 def is_admin(uid: int) -> bool:
@@ -191,6 +193,20 @@ def cmd(*names: str, admin: bool = False, public: bool = False, upsert: bool = T
     return deco
 
 
+def group_msg(fn: Handler) -> Handler:
+    """Обработчик текстового сообщения в группе. Свою проверку чата/бана/подписки делает сам (экраны «подпишитесь»
+    в группе нельзя показывать редактированием «живого» сообщения, как в личке)."""
+    GROUP_MSG_ROUTES.append(fn)
+    return fn
+
+
+def group_cb(pattern: str):
+    def deco(fn: Handler) -> Handler:
+        GROUP_CB_ROUTES.append((re.compile(pattern), fn))
+        return fn
+    return deco
+
+
 def pre_checkout(fn):
     """Обработчик pre_checkout_query (нужно ответить за 10 секунд — без проверок подписки и FSM)."""
     PRECHECKOUT_ROUTES.append(fn)
@@ -242,6 +258,9 @@ def install(dp) -> None:
     async def fallback_message(message, state):
         await guard(_fallback_message, message, state, admin=False, public=False, is_cb=False)
 
+    groups = F.chat.type.in_({"group", "supergroup"})
+    for gf in GROUP_MSG_ROUTES:
+        router.message.register(gf, groups, F.text)
     router.message.register(fallback_message, private)
 
     def make_filter(p: re.Pattern):
@@ -251,6 +270,9 @@ def install(dp) -> None:
 
     for br in CB_ROUTES:
         router.callback_query.register(br.handler, make_filter(br.pattern))
+
+    for pat, gfn in GROUP_CB_ROUTES:
+        router.callback_query.register(gfn, make_filter(pat))
 
     async def stale(call, state):
         await guard(_stale_callback, call, state, admin=False, public=True, is_cb=True)
@@ -278,6 +300,9 @@ async def _stale_callback(call, state) -> None:
 # ───────────────────────── диспетчеризация для тестов ─────────────────────────
 
 async def dispatch_callback(call, state) -> None:
+    for pat, gfn in GROUP_CB_ROUTES:
+        if pat.match(call.data or ""):
+            return await gfn(call, state)
     for br in CB_ROUTES:
         if br.pattern.match(call.data or ""):
             return await br.handler(call, state)
@@ -286,6 +311,10 @@ async def dispatch_callback(call, state) -> None:
 
 async def dispatch_message(message, state) -> None:
     text = message.text or ""
+    if getattr(getattr(message, "chat", None), "type", "private") in ("group", "supergroup"):
+        for gf in GROUP_MSG_ROUTES:
+            await gf(message, state)
+        return
     if text.startswith("/"):
         name = text[1:].split()[0].split("@")[0].lower()
         for cr in CMD_ROUTES:

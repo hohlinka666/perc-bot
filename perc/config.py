@@ -107,4 +107,21 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
 WEBAPP_HOST = os.getenv("WEBAPP_HOST", "0.0.0.0").strip()
 WEBAPP_PORT = int(_float("WEBAPP_PORT", 8080))
 
+# Игровой чат: в нём работают текстовые команды («Мой профиль», «рулетка», «орел 50», «минер 50»…).
+# Через запятую можно указать @username и/или числовые id чатов (узнать id: админ пишет /chatid в нужном чате). Пусто — выключено.
+# Бот должен быть АДМИНИСТРАТОРОМ чата (или у него выключен privacy mode в BotFather), иначе он не видит обычные сообщения.
+GAME_CHAT = os.getenv("GAME_CHAT", "@perclud777").strip()
+GAME_CHAT_USERNAMES: set[str] = set()
+GAME_CHAT_IDS: set[int] = set()
+for _tok in GAME_CHAT.replace(";", ",").replace(" ", ",").split(","):
+    _tok = _tok.strip()
+    if not _tok:
+        continue
+    if _tok.lstrip("-").isdigit():
+        GAME_CHAT_IDS.add(int(_tok))
+    else:
+        GAME_CHAT_USERNAMES.add(_tok.lstrip("@").lower())
+# Пауза между игровыми командами одного игрока (секунды) — защита чата от флуда.
+GAME_COOLDOWN = _float("GAME_COOLDOWN", 2.0)
+
 PAGE_SIZE = 6

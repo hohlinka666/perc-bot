@@ -45,7 +45,7 @@
     const S = P.S.session; S.user = r.user;
     const u = r.user, cfg = S.config, pr = u.profile;
     const kids = [
-      h('header', { class: 'head' }, h('div', { class: 'head__text' }, h('h1', null, 'Привет, ' + String(u.name).split(' ')[0]), h('p', null, 'Ваш профиль и ближайшие шаги'))),
+      h('header', { class: 'head' }, h('div', { class: 'head__text' }, h('h1', null, 'Привет, ' + String(u.name).split(' ')[0]), h('p', null, 'Ваш профиль и ближайшие шаги')), P.themeButton()),
       crystal(u, cfg),
       h('div', { class: 'card card--flush' }, h('div', { class: 'stats' },
         h('div', { class: 'stat' }, h('b', null, num(u.tournaments)), h('span', null, 'турниров')),

@@ -152,3 +152,32 @@ def test_static_index_and_security_headers(world):
         r = await c.get("/api/ping")
         assert r.headers["Cache-Control"] == "no-store"
     call(go)
+
+
+# ───────────── тема оформления ─────────────
+
+def test_theme_assets_are_served_and_wired():
+    async def go(c):
+        html = await (await c.get("/")).text()
+        assert '/static/theme.js' in html and html.index('/static/theme.js') < html.index('/static/core.js')   # до отрисовки: без вспышки
+        assert 'content="light dark"' in html
+        css = await (await c.get("/static/app.css")).text()
+        assert ':root[data-theme="dark"]' in css and 'color-scheme: dark' in css
+        js = await (await c.get("/static/theme.js")).text()
+        assert 'PERC_THEME' in js and "localStorage" in js and 'prefers-color-scheme' in js
+        return True
+    assert call(go)
+
+
+def test_every_theme_token_has_a_dark_value():
+    """Каждый цветовой токен светлой темы переопределён в тёмной (иначе на тёмном фоне останется светлый цвет)."""
+    import re
+    from pathlib import Path
+    css = (Path(server.STATIC_DIR) / "app.css").read_text(encoding="utf-8")
+    light = re.search(r":root \{(.*?)\n\}", css, re.S).group(1)
+    dark = re.search(r':root\[data-theme="dark"\] \{(.*?)\n\}', css, re.S).group(1)
+    tok = lambda block: set(re.findall(r"(--[\w-]+):\s*#|(--[\w-]+):\s*rgba", block))
+    names = lambda block: {a or b for a, b in tok(block)}
+    missing = names(light) - names(dark)
+    assert not missing, f"нет тёмного значения: {sorted(missing)}"
+    assert "var(--violet-deep)" not in css                 # старый токен удалён — не должно остаться ссылок

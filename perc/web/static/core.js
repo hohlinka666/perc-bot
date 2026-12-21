@@ -241,5 +241,25 @@
   window.addEventListener('hashchange', render);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && P.S.session) { if (!document.querySelector('.overlay')) render(); } });
 
-  Object.assign(P, { h, add, svg, ic, gem, rub, num, dia, fdate, plural, initials, toast, copy, api, post, sheet, confirmSheet, act, head, empty, skeleton, chip, seg, field, inp, choices, multiChoices, switchBtn, haptic, gate });
+  // ───── тема оформления ─────
+  const T = () => window.PERC_THEME;
+  const themeIcon = () => (T() && T().effective() === 'dark' ? 'sun' : 'moon');
+  function themeButton() {
+    if (!T()) return null;
+    const b = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Сменить тему' }, ic(themeIcon()));
+    const sync = () => { b.replaceChildren(ic(themeIcon())); b.setAttribute('aria-label', T().effective() === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'); };
+    b.addEventListener('click', () => { T().toggle(); sync(); haptic(); });
+    sync();
+    return b;
+  }
+  function themeCard() {
+    if (!T()) return null;
+    const names = { auto: 'Авто', light: 'Светлая', dark: 'Тёмная' };
+    const wrap = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Тема оформления' });
+    const draw = () => wrap.replaceChildren(...T().modes.map((m) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(T().get() === m), 'aria-selected': String(T().get() === m), onclick: () => { T().set(m); draw(); haptic(); } }, names[m])));
+    draw();
+    return h('div', { class: 'card stack--s' }, h('h2', null, 'Оформление'), wrap, h('p', { class: 'muted small' }, 'Авто — как в Telegram. Выбор запоминается.'));
+  }
+
+  Object.assign(P, { h, add, svg, ic, gem, rub, num, dia, fdate, plural, initials, toast, copy, api, post, sheet, confirmSheet, act, head, empty, skeleton, chip, seg, field, inp, choices, multiChoices, switchBtn, haptic, gate, themeButton, themeCard });
 })();

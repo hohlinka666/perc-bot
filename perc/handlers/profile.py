@@ -15,6 +15,8 @@ log = logging.getLogger("perc.profile")
 _pending_team: dict[int, int] = {}
 # объявление о наборе, открытое по ссылке из чата до проверки подписок: uid -> post_id
 _pending_lfg: dict[int, int] = {}
+# игрок пришёл из игрового чата (ссылка «Забрать приз»/«Открыть казино»): после проверки подписок открываем казино
+_pending_casino: set[int] = set()
 
 
 def menu_rows(uid: int):
@@ -90,6 +92,10 @@ async def _after_subscription(event) -> None:
         from .lfg import show_post
         if await show_post(event, pid, adopt=True):
             return
+    if uid in _pending_casino:
+        _pending_casino.discard(uid)
+        from .casino import hub
+        return await hub(event, None)
     tid = _pending_team.pop(uid, None)
     if tid:
         from .teams import show_team_card
@@ -112,6 +118,8 @@ async def start(message, state):
             team_id = int(payload[4:])
         elif payload.startswith("lfg") and payload[3:].isdigit():
             _pending_lfg[uid] = int(payload[3:])
+        elif payload == "casino":
+            _pending_casino.add(uid)
     _, is_new = services.upsert_user(uid, message.from_user.username, message.from_user.full_name, ref)
     if services.is_banned(uid):
         return await ui.show(message, f"{E('lock')} <b>Доступ ограничен</b>\n\nВаш аккаунт ограничен администрацией PERC. "

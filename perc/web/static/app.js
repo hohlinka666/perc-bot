@@ -5,7 +5,7 @@
   if (TG) {
     try {
       TG.ready(); TG.expand();
-      TG.setHeaderColor('#F4F0FF'); TG.setBackgroundColor('#F4F0FF');
+      /* цвет шапки и фона задаёт theme.js в зависимости от темы */
       if (TG.disableVerticalSwipes) TG.disableVerticalSwipes();
       if (TG.BackButton) TG.BackButton.onClick(() => history.back());
     } catch (e) { /* старый клиент без части методов */ }

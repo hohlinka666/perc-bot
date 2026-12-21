@@ -426,3 +426,20 @@ def stats(game: str) -> dict[str, float]:
     return {"n_today": n, "bets_today": bets, "paid_today": paid, "diamonds_today": dia, "profit_today": bets - paid,
             "n_total": nt, "bets_total": bt, "paid_total": pt, "diamonds_total": dt_, "profit_total": bt - pt,
             "active": int(scalar("SELECT COUNT(*) FROM casino_games WHERE game=? AND status='active'", (game,)))}
+
+
+# ───────────────────────── статистика игрока и топ (для чата и профиля) ─────────────────────────
+
+def user_stats(uid: int) -> dict[str, float]:
+    """Сколько игр в «Орёл и решка»/«Минёр» сыграл игрок, на какую сумму ставил и сколько алмазов выиграл (все игры казино + рулетка)."""
+    r = row("SELECT COUNT(*) n, COALESCE(SUM(bet),0) bets FROM casino_games WHERE user_id=? AND status<>'active'", (uid,))
+    won = scalar("SELECT COALESCE(SUM(diamonds),0) FROM roulette_spins WHERE user_id=? AND diamonds>0 AND status<>'declined'", (uid,))
+    return {"games": int(r["n"]), "bets": float(r["bets"]), "diamonds": int(won)}
+
+
+def top_winners(limit: int = 10):
+    """Топ игроков по алмазам, выигранным в рулетке и казино за всё время (отклонённые заявки не считаются)."""
+    return rows("""SELECT u.user_id, u.full_name, u.username, SUM(s.diamonds) AS dia
+                   FROM roulette_spins s JOIN users u ON u.user_id=s.user_id
+                   WHERE s.diamonds>0 AND s.status<>'declined' AND u.banned=0
+                   GROUP BY u.user_id ORDER BY dia DESC, u.user_id LIMIT ?""", (limit,))

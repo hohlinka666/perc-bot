@@ -52,6 +52,17 @@ async def main() -> None:
         except Exception as exc:  # noqa: BLE001
             log.warning("Не удалось задать команды админу %s: %s", admin, exc)
 
+    for chat in [f"@{u}" for u in sorted(config.GAME_CHAT_USERNAMES)] + sorted(config.GAME_CHAT_IDS):
+        try:      # без прав администратора (или без выключенного privacy mode) бот не видит обычные сообщения вроде «Мой профиль»
+            m = await bot.get_chat_member(chat, me.id)
+            if getattr(m, "status", None) not in ("administrator", "creator"):
+                log.warning("Игровой чат %s: бот не администратор — он не увидит команды вроде «Мой профиль». "
+                            "Сделайте бота админом чата или отключите Group Privacy в BotFather.", chat)
+            else:
+                log.info("Игровой чат %s подключён: команды «Мой профиль», «рулетка», «орел 50», «минер 50»…", chat)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Игровой чат %s недоступен боту (%s). Добавьте бота в чат администратором.", chat, exc)
+
     log.info("PERC BOT @%s запущен", me.username)
     log.info("Сборка: оплата звёздами и подарки/NFT — включены (модуль perc.stars загружен: %s)", bool(routing.PAYMENT_ROUTES))
     job = asyncio.create_task(scheduler.run())

@@ -134,6 +134,10 @@ CREATE TABLE IF NOT EXISTS gift_requests(
   status TEXT DEFAULT 'pending', amount REAL, admin_id INTEGER, note TEXT,
   created_at TEXT, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS crypto_payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, status TEXT, invoice_id INTEGER, pay_url TEXT,
+  proof_text TEXT, proof_file TEXT, created_at TEXT, decided_at TEXT, decided_by INTEGER
+);
 CREATE TABLE IF NOT EXISTS owner_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, created_at TEXT
 );
@@ -213,6 +217,7 @@ INDEXES = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_pay_topup_open ON payment_requests(user_id) "
     "WHERE kind='topup' AND status IN ('pending','details','paid')",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_topup_ref ON transactions(ref) WHERE kind='topup'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_crypto_ref ON transactions(ref) WHERE kind='crypto'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_stars_ref ON transactions(ref) WHERE kind IN ('stars','gift')",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_gift_pending ON gift_requests(user_id) WHERE status='pending'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_duel_entry ON duel_entries(duel_id, user_id) WHERE status IN ('paid','dq')",

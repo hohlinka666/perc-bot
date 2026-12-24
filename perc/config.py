@@ -73,6 +73,10 @@ MIN_WITHDRAW = _float("MIN_WITHDRAW", 100)
 STARS_RATE = _float("STARS_RATE", 1.0)
 STARS_MIN = int(_float("STARS_MIN", 10))
 STARS_MAX = int(_float("STARS_MAX", 50000))
+# Crypto Bot (@send): токен Crypto Pay (автозачисление) и/или общая ссылка на оплату (подтверждение вручную).
+CRYPTOBOT_TOKEN = os.getenv("CRYPTOBOT_TOKEN", "").strip()
+CRYPTOBOT_LINK = os.getenv("CRYPTOBOT_LINK", "https://t.me/send?start=IV3s4L3ASHfC").strip()
+CRYPTOBOT_API = os.getenv("CRYPTOBOT_API", "https://pay.crypt.bot/api").strip().rstrip("/")
 # Ежедневная резервная копия базы админам в Telegram (час по Москве). Вручную — командой /backup.
 BACKUP_AUTO = os.getenv("BACKUP_AUTO", "1").strip() not in ("0", "false", "no", "")
 BACKUP_HOUR = int(_float("BACKUP_HOUR", 4))

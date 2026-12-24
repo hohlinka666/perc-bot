@@ -58,12 +58,22 @@ async def duel_notices() -> int:
     return n
 
 
+async def crypto_check() -> int:
+    """Зачисляет оплаченные счета Crypto Bot."""
+    from . import crypto
+    from .handlers.crypto import notify_paid
+    paid = await crypto.sync()
+    for p in paid:
+        await notify_paid(p)
+    return len(paid)
+
+
 async def run() -> None:
     """Бесконечный цикл; ошибка одной задачи не останавливает остальные."""
     log.info("Планировщик запущен (проверка каждые %s с)", TICK_SECONDS)
     while True:
-        for job in (topup_timer, duel_notices, backup.daily_backup):
-            if job is not backup.daily_backup and owner.paused():
+        for job in (topup_timer, duel_notices, backup.daily_backup, crypto_check):
+            if job not in (backup.daily_backup, crypto_check) and owner.paused():
                 continue
             try:
                 await job()

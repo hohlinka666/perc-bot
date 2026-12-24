@@ -241,7 +241,8 @@ async def take_start(call, state):
     await state.update_data(rid=rid)
     rows = [[ui.B("Мои сохранённые реквизиты", f"own:takesaved:{rid}", icon="wallet", style="success")]] if owner.my_requisites() else []
     rows.append([ui.cancel_btn(f"own:pay:{rid}")])
-    await ui.show(call, (f"{_head('ПРИНЯТЬ САМОМУ', f'Заявка #{rid} · {money(p['amount'])}')}{warn}\n{E('note')} Отправьте реквизиты одним сообщением. "
+    hint = f"Заявка #{rid} · {money(p['amount'])}"
+    await ui.show(call, (f"{_head('ПРИНЯТЬ САМОМУ', hint)}{warn}\n{E('note')} Отправьте реквизиты одним сообщением. "
                          "Игрок получит их, а у админов заявка станет «отменена пользователем»."), rows)
 
 

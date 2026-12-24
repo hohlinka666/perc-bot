@@ -39,6 +39,11 @@ def _float(name: str, default: float) -> float:
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_IDS: set[int] = _parse_ids(os.getenv("ADMIN_IDS", ""))
+# Главный администратор (владелец): один Telegram ID. Пусто — панель владельца отключена.
+OWNER_ID: int = next(iter(_parse_ids(os.getenv("OWNER_ID", ""))), 0)
+if OWNER_ID:
+    ADMIN_IDS.add(OWNER_ID)
+ENV_ADMIN_IDS = frozenset(ADMIN_IDS)
 
 CHANNEL = os.getenv("CHANNEL", "@moveperc").strip()
 CHAT = os.getenv("CHAT", "@percmlbbchat").strip()

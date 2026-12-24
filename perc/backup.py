@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import app, config
+from . import app, config, owner
 from .services import get_setting, set_setting
 
 log = logging.getLogger("perc.backup")
@@ -91,7 +91,7 @@ async def daily_backup() -> int:
         return 0
     set_setting("last_backup_day", datetime.now(MSK).strftime("%Y-%m-%d"))
     sent = 0
-    for admin in config.ADMIN_IDS:
+    for admin in owner.top_ids():
         sent += 1 if await send_backup(admin, auto=True) else 0
     return sent
 
@@ -165,5 +165,6 @@ def restore_database(path: Path) -> dict:
         live.close()
         src.close()
     db.init_db()
+    owner.load_admins()
     info["safety"] = safety
     return info

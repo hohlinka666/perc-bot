@@ -134,6 +134,9 @@ CREATE TABLE IF NOT EXISTS gift_requests(
   status TEXT DEFAULT 'pending', amount REAL, admin_id INTEGER, note TEXT,
   created_at TEXT, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS owner_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY, value TEXT
 );
@@ -182,7 +185,7 @@ NEW_COLUMNS: dict[str, dict[str, str]] = {
     "tournaments": {"reg_open": "INTEGER DEFAULT 1", "finished": "INTEGER DEFAULT 0"},
     "payment_requests": {
         "requisites_text": "TEXT", "requisites_at": "TEXT", "requisites_by": "TEXT",
-        "paid_at": "TEXT", "proof_text": "TEXT", "proof_file": "TEXT", "sla_alerted": "INTEGER DEFAULT 0",
+        "owner_hidden": "INTEGER DEFAULT 0", "paid_at": "TEXT", "proof_text": "TEXT", "proof_file": "TEXT", "sla_alerted": "INTEGER DEFAULT 0",
     },
     "applications": {
         "kind": "TEXT DEFAULT 'team'", "team_id": "INTEGER", "decline_reason": "TEXT",
@@ -199,7 +202,7 @@ NEW_COLUMNS: dict[str, dict[str, str]] = {
     "player_profiles": {"game_nick": "TEXT", "updated_at": "TEXT"},
     "roulette_spins": {"kind": "TEXT DEFAULT 'free'", "price": "REAL DEFAULT 0", "batch": "INTEGER"},
     "casino_games": {"diamonds": "INTEGER DEFAULT 0"},
-    "transactions": {"kind": "TEXT DEFAULT 'admin'", "balance_after": "REAL", "ref": "TEXT"},
+    "transactions": {"kind": "TEXT DEFAULT 'admin'", "balance_after": "REAL", "ref": "TEXT", "by_owner": "INTEGER DEFAULT 0"},
 }
 
 INDEXES = [

@@ -13,7 +13,7 @@ from typing import Any
 from aiohttp import web
 
 from .. import app as appmod
-from .. import casino, config, duels, roulette, services, stars, subs, ui
+from .. import casino, config, duels, owner, roulette, services, stars, subs, ui
 from ..services import ServiceError
 from . import auth
 
@@ -124,6 +124,8 @@ async def authenticate(request: web.Request, handler):
     _, is_new = services.upsert_user(uid, user.get("username"), name, ref)
     request["uid"], request["user"] = uid, user
     request["admin"] = uid in config.ADMIN_IDS
+    if owner.blocked(uid):
+        return fail(owner.PAUSED_TEXT, 503, code="paused")
     if services.is_banned(uid):
         return fail("Ваш аккаунт ограничен администрацией.", 403, code="banned")
     if not request["admin"] and request.path != "/api/session":
@@ -137,7 +139,11 @@ async def authenticate(request: web.Request, handler):
         info = services.confirm_subscription(uid)
         if info:
             await notify(info["referrer"], f"🎁 По вашей ссылке зарегистрировался {info['name']}. Награда: {info['bonus']:g} ₽ на баланс.")
-    return await handler(request)
+    token = owner.set_actor(uid)
+    try:
+        return await handler(request)
+    finally:
+        owner.reset_actor(token)
 
 
 # ───────────────────────── профиль ─────────────────────────
@@ -829,7 +835,8 @@ async def adm_user(request):
     u = services.get_user(uid)
     if not u:
         raise ServiceError("Игрок не найден.")
-    return ok({"user": {**_plain(u), "profile": _plain(services.get_profile(uid))}, "transactions": _plain(services.transactions(uid, 15)),
+    return ok({"user": {**_plain(u), "profile": _plain(services.get_profile(uid))}, "transactions": _plain([t for t in services.transactions(uid, 15)
+                                                                     if owner.is_owner(request["uid"]) or not t["by_owner"]]),
                "personal": casino.user_overrides().get(uid, {})})
 
 

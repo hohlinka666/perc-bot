@@ -33,9 +33,9 @@ async def deliver_requisites(pid: int, text: str, by: str, admin_id: int | None 
 @cb(r"^a:rsend:(\d+)$", admin=True)
 async def req_send_start(call, state):
     pid = _arg(call)
-    p = services.get_payment(pid)
+    p = adm._payment(pid, call.from_user.id)
     if not p or p["kind"] != "topup" or p["status"] != "pending":
-        return await ui.alert(call, "Реквизиты по этой заявке уже отправлены или заявка закрыта.")
+        return await ui.alert(call, adm._closed_text(p, "Реквизиты по этой заявке уже отправлены или заявка закрыта."))
     pool = services.list_requisites(True)
     rows = [[ui.B(f"{r['title']}"[:40], f"a:rpick:{pid}:{r['id']}", icon="card", style="primary")] for r in pool[:6]]
     if pool:

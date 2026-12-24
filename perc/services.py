@@ -10,7 +10,7 @@ import sqlite3
 import time
 from typing import Any
 
-from . import config
+from . import config, owner
 from .db import execute, now, row, rows, scalar, tx
 
 
@@ -169,8 +169,8 @@ def _adjust(c: sqlite3.Connection, uid: int, amount: float, kind: str, reason: s
     if new_balance < 0:
         raise ServiceError(f"Недостаточно средств: на балансе {u['balance']:.2f} ₽, списание {abs(amount):.2f} ₽.")
     c.execute("UPDATE users SET balance=? WHERE user_id=?", (new_balance, uid))
-    c.execute("""INSERT INTO transactions(user_id,amount,reason,created_at,kind,balance_after,ref)
-                 VALUES(?,?,?,?,?,?,?)""", (uid, amount, reason, now(), kind, new_balance, ref))
+    c.execute("""INSERT INTO transactions(user_id,amount,reason,created_at,kind,balance_after,ref,by_owner)
+                 VALUES(?,?,?,?,?,?,?,?)""", (uid, amount, reason, now(), kind, new_balance, ref, int(owner.acting_as_owner())))
     return new_balance
 
 
@@ -226,6 +226,13 @@ def get_payment(rid: int):
     return row("SELECT * FROM payment_requests WHERE id=?", (rid,))
 
 
+def _check_owner_hidden(c: sqlite3.Connection, rid: int, admin_id: int | None) -> None:
+    """Заявку, принятую владельцем, больше никто не может обработать."""
+    p = c.execute("SELECT owner_hidden FROM payment_requests WHERE id=?", (rid,)).fetchone()
+    if p and p["owner_hidden"] and not owner.is_owner(admin_id):
+        raise ServiceError(f"Пользователь отменил заявку #{rid}.")
+
+
 def send_requisites(rid: int, text: str, by: str, admin_id: int | None = None):
     """Реквизиты для оплаты. Срабатывает один раз: кто успел первым (админ или таймер), тот и отправил."""
     text = (text or "").strip()
@@ -235,6 +242,7 @@ def send_requisites(rid: int, text: str, by: str, admin_id: int | None = None):
         raise ServiceError("Реквизиты слишком длинные — максимум 1500 символов.")
     who = f"{by}:{admin_id}" if admin_id else by
     with tx() as c:
+        _check_owner_hidden(c, rid, admin_id)
         cur = c.execute("""UPDATE payment_requests SET status='details', requisites_text=?, requisites_at=?, requisites_by=?
                            WHERE id=? AND kind='topup' AND status='pending'""", (text, now(), who, rid))
         if cur.rowcount != 1:
@@ -305,6 +313,7 @@ def mark_sla_alerted(rid: int) -> bool:
 
 def resolve_payment(rid: int, admin_id: int, approve: bool, note: str = ""):
     with tx() as c:
+        _check_owner_hidden(c, rid, admin_id)
         p = c.execute("SELECT * FROM payment_requests WHERE id=?", (rid,)).fetchone()
         if not p:
             raise ServiceError("Заявка не найдена.")
@@ -1106,7 +1115,7 @@ def admin_counters() -> dict[str, int]:
     return {
         "apps": scalar("SELECT COUNT(*) FROM applications WHERE status='pending'"),
         "teams": scalar("SELECT COUNT(*) FROM teams WHERE status='pending'"),
-        "pay": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')"),
+        "pay": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid') AND owner_hidden=0"),
         "tickets": scalar("SELECT COUNT(*) FROM tickets WHERE status='open'"),
     }
 
@@ -1126,10 +1135,10 @@ def admin_stats() -> dict[str, Any]:
         "apps_ok": scalar("SELECT COUNT(*) FROM applications WHERE status='approved'"),
         "balance_total": scalar("SELECT COALESCE(SUM(balance),0) FROM users", default=0.0),
         "prizes_total": scalar("SELECT COALESCE(SUM(prize_total),0) FROM users", default=0.0),
-        "topups": scalar("SELECT COALESCE(SUM(amount),0) FROM payment_requests WHERE kind='topup' AND status='approved'", default=0.0),
+        "topups": scalar("SELECT COALESCE(SUM(amount),0) FROM payment_requests WHERE kind='topup' AND status='approved' AND owner_hidden=0", default=0.0),
         "withdrawn": scalar("SELECT COALESCE(SUM(amount),0) FROM payment_requests WHERE kind='withdraw' AND status='approved'", default=0.0),
         "referrals": scalar("SELECT COALESCE(SUM(referrals),0) FROM users"),
-        "pay_pending": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')"),
+        "pay_pending": scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid') AND owner_hidden=0"),
         "tickets_open": scalar("SELECT COUNT(*) FROM tickets WHERE status='open'"),
     }
 
@@ -1170,21 +1179,21 @@ def count_apps_admin(status: str) -> int:
 
 def list_payments_admin(status: str, limit: int, offset: int):
     return rows("""SELECT p.*, u.full_name, u.username FROM payment_requests p LEFT JOIN users u ON u.user_id=p.user_id
-                   WHERE p.status=? ORDER BY p.id DESC LIMIT ? OFFSET ?""", (status, limit, offset))
+                   WHERE p.status=? AND p.owner_hidden=0 ORDER BY p.id DESC LIMIT ? OFFSET ?""", (status, limit, offset))
 
 
 def list_payments_open(limit: int, offset: int):
     """Платежи, требующие действия администратора: ждут реквизитов, оплату или вывод."""
     return rows("""SELECT p.*, u.full_name, u.username FROM payment_requests p LEFT JOIN users u ON u.user_id=p.user_id
-                   WHERE p.status IN ('pending','paid') ORDER BY p.id DESC LIMIT ? OFFSET ?""", (limit, offset))
+                   WHERE p.status IN ('pending','paid') AND p.owner_hidden=0 ORDER BY p.id DESC LIMIT ? OFFSET ?""", (limit, offset))
 
 
 def count_payments_open() -> int:
-    return scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid')")
+    return scalar("SELECT COUNT(*) FROM payment_requests WHERE status IN ('pending','paid') AND owner_hidden=0")
 
 
 def count_payments_admin(status: str) -> int:
-    return scalar("SELECT COUNT(*) FROM payment_requests WHERE status=?", (status,))
+    return scalar("SELECT COUNT(*) FROM payment_requests WHERE status=? AND owner_hidden=0", (status,))
 
 
 def list_tickets_admin(status: str, limit: int, offset: int):

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 
-from .. import app, config, services, stars, ui
+from .. import app, config, services, stars, ui, owner
 from ..emoji import E
 from ..routing import cb, msg, payment, pre_checkout
 from ..util import dt, esc, money, user_label
@@ -76,6 +76,8 @@ async def on_pre_checkout(query) -> None:
         error = "Счёт недействителен. Создайте новый в разделе «Баланс»."
     elif not stars.stars_enabled():
         error = "Оплата звёздами сейчас отключена."
+    elif owner.blocked(query.from_user.id):
+        error = owner.PAUSED_TEXT
     elif services.is_banned(query.from_user.id):
         error = "Ваш аккаунт ограничен администрацией."
     await query.answer(ok=error is None, error_message=error)
@@ -326,7 +328,7 @@ async def gift_ok_amount(message, state):
     services.log_event(g["user_id"], "payment", f"Подарок #{gid} зачислен", money(g["amount"]))
     await ui.notify(g["user_id"], (f"{ui.head('ok', 'ПОДАРОК ЗАЧИСЛЕН')}\nЗаявка <b>#{gid}</b> проверена: на баланс зачислено <b>{money(g['amount'])}</b>. Спасибо!"),
                     [[ui.B("Баланс", "b:home", icon="card", style="primary")]])
-    await sync_admin_cards("gift", gid, f"{E('ok')} Подарок #{gid}: зачислено {money(g['amount'])} ({message.from_user.full_name}).")
+    await sync_admin_cards("gift", gid, f"{E('ok')} Подарок #{gid}: зачислено {money(g['amount'])} (администратор{owner.signature(message.from_user)}).")
     await ui.show(message, f"{ui.head('ok', 'ЗАЧИСЛЕНО')}\nПодарок <b>#{gid}</b>: <b>{money(g['amount'])}</b> на балансе пользователя, он уведомлён.",
                   [[ui.B("К подаркам", "a:gl:0", icon="gift", style="primary")]])
 
@@ -350,6 +352,6 @@ async def gift_no_reason(message, state):
     await state.clear()
     await ui.notify(g["user_id"], f"{ui.head('no', 'ПОДАРОК НЕ ПРИНЯТ')}\nЗаявка <b>#{gid}</b> отклонена.\n{E('note')} Причина: {esc(reason or '—')}",
                     [[ui.B("Поддержка", "s:home", icon="support", style="primary")]])
-    await sync_admin_cards("gift", gid, f"{E('no')} Подарок #{gid} отклонён ({message.from_user.full_name}).")
+    await sync_admin_cards("gift", gid, f"{E('no')} Подарок #{gid} отклонён (администратор{owner.signature(message.from_user)}).")
     await ui.show(message, f"{ui.head('ok', 'ОТКЛОНЕНО')}\nЗаявка <b>#{gid}</b> отклонена, пользователь уведомлён.",
                   [[ui.B("К подаркам", "a:gl:0", icon="gift", style="primary")]])

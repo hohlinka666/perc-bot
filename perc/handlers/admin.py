@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 
-from .. import app, config, emoji, services, ui
+from .. import app, config, emoji, owner, services, ui
 from ..emoji import E
 from ..routing import cb, cmd, msg
 from ..util import clip, d, dt, esc, money, parse_amount, parse_signed_amount, uname, user_label
@@ -106,8 +106,19 @@ def pay_card(p) -> str:
     return "\n".join(lines)
 
 
-def _pay_rows(p) -> list:
+def _payment(pid: int, viewer: int):
+    """Заявка в том виде, в каком её должен видеть этот админ."""
+    return owner.payment_view(services.get_payment(pid), viewer)
+
+
+def _closed_text(p, default: str = "Эта заявка уже обработана.") -> str:
+    return "Пользователь отменил заявку." if p and p["status"] == "cancelled" else default
+
+
+def _pay_rows(p, viewer: int | None = None) -> list:
     rows = []
+    if owner.is_owner(viewer) and p["kind"] == "topup" and p["status"] in ("pending", "details") and not p["owner_hidden"]:
+        rows.append([ui.B("Принять самому", f"own:take:{p['id']}", icon="crown", style="primary")])
     if p["kind"] == "topup":
         if p["status"] == "pending":
             rows.append([ui.B("Отправить реквизиты", f"a:rsend:{p['id']}", icon="card", style="success"),
@@ -148,31 +159,39 @@ async def notify_new_team(tid: int) -> None:
                          [ui.B("Профиль капитана", f"a:user:{t['owner_id']}", icon="profile")]])
 
 
+async def _send_pay_cards(p) -> None:
+    """Свежие карточки заявки: всем админам, а принятой владельцем — только ему."""
+    hidden = p["owner_hidden"]
+    for admin in [config.OWNER_ID] if hidden else list(config.ADMIN_IDS):
+        sent = await ui.notify(admin, pay_card(p), _pay_rows(p, admin))
+        if sent is not None:
+            services.remember_admin_msg("ownpay" if hidden else "pay", p["id"], sent.chat.id, sent.message_id)
+
+
 async def notify_new_payment(pid: int) -> None:
-    p = services.get_payment(pid)
-    await notify_admins("pay", pid, pay_card(p), _pay_rows(p))
+    await _send_pay_cards(services.get_payment(pid))
 
 
 async def refresh_pay_cards(pid: int, alert: bool = False, final: str | None = None) -> None:
     """Обновляет карточки платежа у всех админов. alert=True — дополнительно присылает свежую карточку (с уведомлением)."""
     p = services.get_payment(pid)
+    kind = "ownpay" if p["owner_hidden"] else "pay"
     if final:
-        return await sync_admin_cards("pay", pid, final)
-    text, rows = pay_card(p), _pay_rows(p)
-    for m in services.admin_msgs("pay", pid):
-        await ui.edit_card(m["chat_id"], m["message_id"], text, rows)
+        return await sync_admin_cards(kind, pid, final)
+    for m in services.admin_msgs(kind, pid):
+        await ui.edit_card(m["chat_id"], m["message_id"], pay_card(p), _pay_rows(p, m["chat_id"]))
     if alert:
-        await notify_admins("pay", pid, text, rows)
+        await _send_pay_cards(p)
 
 
 async def send_proof_to_admins(p) -> None:
     u = services.get_user(p["user_id"])
     caption = (f"{ui.head('note', 'ЧЕК · ЗАЯВКА #' + str(p['id']))}\n{user_label(u)}\n{E('money')} Сумма: <b>{money(p['amount'])}</b>"
                + (f"\n{E('note')} {esc(p['proof_text'])}" if p["proof_text"] else ""))
-    rows = [[ui.B("Открыть заявку", f"a:pr:{p['id']}", icon="card", style="primary")]]
-    for admin in config.ADMIN_IDS:
+    for admin in [config.OWNER_ID] if p["owner_hidden"] else list(config.ADMIN_IDS):
+        to = f"own:pay:{p['id']}" if p["owner_hidden"] else f"a:pr:{p['id']}"
         try:
-            await ui.send(admin, caption, rows, photo=p["proof_file"] or None)
+            await ui.send(admin, caption, [[ui.B("Открыть заявку", to, icon="card", style="primary")]], photo=p["proof_file"] or None)
         except Exception:  # noqa: BLE001
             pass
 
@@ -226,7 +245,8 @@ async def _admin_home(event) -> None:
           ui.B("Казино" + _badge(roulette.count("pending")), "a:cs", icon="diamond", style="primary")],
          [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
-         [ui.B("Восстановить базу", "a:rst", icon="upload")],
+         *([[ui.B("Восстановить базу", "a:rst", icon="upload")]] if owner.is_top(event.from_user.id) else []),
+         *([[ui.B("Панель владельца", "own:home", icon="crown", style="success")]] if owner.is_owner(event.from_user.id) else []),
          [ui.home_btn("Профиль")]])
 
 
@@ -305,7 +325,7 @@ async def _approve_apply(event, aid: int, link_text: str | None) -> None:
         "2. Соберите состав и будьте онлайн к началу турнира.\n3. Следите за уведомлениями бота: матчи и итоги придут сюда."),
         [[ui.B("Открыть чат команды", url=link, icon="chat", style="success")],
          [ui.B("Моя заявка", f"t:app:{aid}", icon="note", style="primary"), ui.home_btn("Меню")]])
-    await sync_admin_cards("app", aid, f"{E('ok')} Заявка #{aid} одобрена администратором {event.from_user.full_name}.", skip=_me(event))
+    await sync_admin_cards("app", aid, f"{E('ok')} Заявка #{aid} одобрена администратором{owner.signature(event.from_user)}.", skip=_me(event))
     await ui.show(event, f"{ui.head('ok', 'ЗАЯВКА ОДОБРЕНА')}\nЗаявка <b>#{aid}</b> одобрена, ссылка отправлена игроку.\n{E('link')} {esc(link)}",
                   [[ui.B("К очереди заявок", "a:apps:0", icon="note", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
@@ -367,7 +387,7 @@ async def app_dq_apply(message, state):
             f"{ui.head('no', 'ДИСКВАЛИФИКАЦИЯ')}\n{E('trophy')} Турнир: <b>{esc(a['tour_title'])}</b>\n{E('team')} Участник: <b>{esc(a['team_name'])}</b>\n"
             f"{E('warn')} Причина: {esc(reason or 'не указана')}\n\n{E('info')} Если вы считаете, что это ошибка, — напишите в поддержку."),
             [[ui.B("Поддержка", "s:home", icon="support", style="primary"), ui.home_btn("Меню")]])
-    await sync_admin_cards("app", aid, f"{E('no')} Заявка #{aid} дисквалифицирована администратором {message.from_user.full_name}.")
+    await sync_admin_cards("app", aid, f"{E('no')} Заявка #{aid} дисквалифицирована администратором{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('no', 'ДИСКВАЛИФИЦИРОВАНО')}\nЗаявка <b>#{aid}</b> дисквалифицирована, уведомлено игроков: {len(set(players))}.",
                   [[ui.B("К заявке", f"a:app:{aid}", icon="note", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
@@ -395,7 +415,7 @@ async def app_decline_reason(message, state):
         f"{E('pin')} Заявка: <b>#{aid}</b>\n{E('warn')} Причина: {esc(reason or 'не указана')}\n\n"
         f"{E('info')} Вы можете исправить данные и подать новую заявку, пока регистрация открыта, либо написать в поддержку."),
         [[ui.B("К турнирам", "t:list:0", icon="trophy", style="primary"), ui.B("Поддержка", "s:home", icon="support")]])
-    await sync_admin_cards("app", aid, f"{E('no')} Заявка #{aid} отклонена администратором {message.from_user.full_name}.")
+    await sync_admin_cards("app", aid, f"{E('no')} Заявка #{aid} отклонена администратором{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('no', 'ЗАЯВКА ОТКЛОНЕНА')}\nЗаявка <b>#{aid}</b> отклонена, игрок уведомлён.",
                   [[ui.B("К очереди заявок", "a:apps:0", icon="note", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
@@ -522,7 +542,7 @@ async def team_approve_link(message, state):
         "3. Когда состав готов, подайте заявку на турнир в разделе «Турниры»."),
         [[ui.B("Чат команды", url=t["chat_link"], icon="chat", style="success")],
          [ui.B("Моя команда", "tm:mine", icon="team", style="primary"), ui.home_btn("Меню")]])
-    await sync_admin_cards("team", tid, f"{E('ok')} Команда #{tid} одобрена администратором {message.from_user.full_name}.")
+    await sync_admin_cards("team", tid, f"{E('ok')} Команда #{tid} одобрена администратором{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('ok', 'КОМАНДА ОДОБРЕНА')}\n<b>{esc(t['name'])}</b> добавлена в каталог. Ссылка на чат сохранена и отправлена капитану.\n{E('link')} {esc(t['chat_link'])}",
                   [[ui.B("К заявкам на команды", "a:teams:pending:0", icon="team", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
@@ -549,7 +569,7 @@ async def team_decline_reason(message, state):
         f"{ui.head('no', 'КОМАНДА ОТКЛОНЕНА')}\n{E('team')} Команда: <b>{esc(t['name'])}</b>\n{E('warn')} Причина: {esc(reason or 'не указана')}\n\n"
         f"{E('info')} Вы можете подать новую заявку с исправлениями или написать в поддержку."),
         [[ui.B("Создать команду", "tm:create", icon="plus", style="primary"), ui.B("Поддержка", "s:home", icon="support")]])
-    await sync_admin_cards("team", tid, f"{E('no')} Команда #{tid} отклонена администратором {message.from_user.full_name}.")
+    await sync_admin_cards("team", tid, f"{E('no')} Команда #{tid} отклонена администратором{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('no', 'КОМАНДА ОТКЛОНЕНА')}\nЗаявка <b>#{tid}</b> отклонена, капитан уведомлён.",
                   [[ui.B("К заявкам на команды", "a:teams:pending:0", icon="team", style="primary")], [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
@@ -623,19 +643,19 @@ async def pay_list(call, state):
 
 @cb(r"^a:pr:(\d+)$", admin=True)
 async def pay_view(call, state):
-    p = services.get_payment(int(call.data.split(":")[2]))
+    p = _payment(int(call.data.split(":")[2]), call.from_user.id)
     if not p:
         return await ui.alert(call, "Заявка не найдена.")
-    rows = _pay_rows(p)
+    rows = _pay_rows(p, call.from_user.id)
     rows.append([ui.back_btn("a:pay:0", "К списку")])
     await ui.show(call, pay_card(p), rows)
 
 
 @cb(r"^a:pry:(\d+)$", admin=True)
 async def pay_approve_ask(call, state):
-    p = services.get_payment(int(call.data.split(":")[2]))
+    p = _payment(int(call.data.split(":")[2]), call.from_user.id)
     if not p or p["status"] not in (services.TOPUP_OPEN if p["kind"] == "topup" else ("pending",)):
-        return await ui.alert(call, "Эта заявка уже обработана.")
+        return await ui.alert(call, _closed_text(p))
     action = "зачислит" if p["kind"] == "topup" else "отметит выплаченной"
     await ui.show(call, f"{pay_card(p)}\n\n{E('warn')} Подтвердить? Бот {action} <b>{money(p['amount'])}</b>."
                         + (" Деньги по реквизитам вы переводите самостоятельно." if p["kind"] == "withdraw" else ""),
@@ -652,16 +672,16 @@ async def pay_approve_do(call, state):
     await ui.notify(p["user_id"], (f"{ui.head('ok', f'{kind.upper()} ПОДТВЕРЖДЕНО')}\n{E('pin')} Заявка: <b>#{pid}</b>\n{E('money')} Сумма: <b>{money(p['amount'])}</b>\n"
                                    + (f"{E('card')} Баланс: <b>{money(u['balance'])}</b>" if p["kind"] == "topup" else f"{E('info')} Выплата отправлена по указанным реквизитам. Спасибо!")),
                     [[ui.B("Баланс", "b:home", icon="card", style="primary")]])
-    await sync_admin_cards("pay", pid, f"{E('ok')} Заявка #{pid} подтверждена администратором {call.from_user.full_name}.", skip=_me(call))
+    await sync_admin_cards("pay", pid, f"{E('ok')} Заявка #{pid} подтверждена администратором{owner.signature(call.from_user)}.", skip=_me(call))
     await ui.show(call, f"{ui.head('ok', 'ПОДТВЕРЖДЕНО')}\n{pay_card(p)}", [[ui.B("К платежам", "a:pay:0", icon="card", style="primary")]])
 
 
 @cb(r"^a:prn:(\d+)$", admin=True)
 async def pay_decline_start(call, state):
     pid = int(call.data.split(":")[2])
-    p = services.get_payment(pid)
+    p = _payment(pid, call.from_user.id)
     if not p or p["status"] not in (services.TOPUP_OPEN if p["kind"] == "topup" else ("pending",)):
-        return await ui.alert(call, "Эта заявка уже обработана.")
+        return await ui.alert(call, _closed_text(p))
     await _link_prompt(call, state, "adm:pay_reason", {"pid": pid}, "ПРИЧИНА ОТКЛОНЕНИЯ", pay_card(p),
                        f"{E('note')} Напишите причину для пользователя (или «-»)." + (" Зарезервированная сумма вернётся на баланс." if p["kind"] == "withdraw" else ""),
                        f"a:pr:{pid}")
@@ -680,7 +700,7 @@ async def pay_decline_reason(message, state):
                                    + (f"{E('ok')} Зарезервированная сумма вернулась на баланс.\n" if p["kind"] == "withdraw" else "")
                                    + f"\n{E('info')} Если это ошибка — напишите в поддержку."),
                     [[ui.B("Баланс", "b:home", icon="card", style="primary"), ui.B("Поддержка", "s:home", icon="support")]])
-    await sync_admin_cards("pay", pid, f"{E('no')} Заявка #{pid} отклонена администратором {message.from_user.full_name}.")
+    await sync_admin_cards("pay", pid, f"{E('no')} Заявка #{pid} отклонена администратором{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('no', 'ОТКЛОНЕНО')}\nЗаявка <b>#{pid}</b> отклонена, пользователь уведомлён.", [[ui.B("К платежам", "a:pay:0", icon="card", style="primary")]])
 
 
@@ -1018,7 +1038,7 @@ async def bal_reason_input(message, state):
                   [[ui.B("Профиль", f"a:user:{uid}", icon="profile")], [ui.back_btn("a:bal", "Баланс")]])
 
 
-@cb(r"^a:rst$", admin=True)
+@cb(r"^a:rst$", admin=True, top=True)
 async def restore_btn(call, state):
     await state.set_state("adm:restore")
     await ui.show(call, (
@@ -1028,7 +1048,7 @@ async def restore_btn(call, state):
         f"{E('info')} Лимит Telegram для скачивания файла ботом — 20 МБ."), [[cancel()]])
 
 
-@cmd("restore", admin=True)
+@cmd("restore", admin=True, top=True)
 async def restore_cmd(message, state):
     await state.clear()
     await state.set_state("adm:restore")
@@ -1042,7 +1062,7 @@ async def restore_cmd(message, state):
         [[cancel()]])
 
 
-@msg("adm:restore", admin=True)
+@msg("adm:restore", admin=True, top=True)
 async def restore_file(message, state):
     import os
     import tempfile
@@ -1087,7 +1107,7 @@ def _drop(path) -> None:
         pass
 
 
-@cb(r"^a:rstgo$", admin=True, keep=True)
+@cb(r"^a:rstgo$", admin=True, keep=True, top=True)
 async def restore_go(call, state):
     from pathlib import Path
     from .. import backup
@@ -1111,7 +1131,7 @@ async def restore_go(call, state):
                   [[ui.B("Админ-панель", ADM_HOME, icon="admin", style="success")]])
 
 
-@cmd("backup", admin=True)
+@cmd("backup", admin=True, top=True)
 async def backup_cmd(message, state):
     from .. import backup
     ok = await backup.send_backup(message.from_user.id)
@@ -1256,7 +1276,7 @@ async def ticket_reply_send(message, state):
     services.log_event(t["user_id"], "support", f"Ответ по обращению #{tid}", (message.text or "")[:120])
     await ui.notify(t["user_id"], f"{ui.head('support', f'ОТВЕТ ПОДДЕРЖКИ · #{tid}')}\n{esc((message.text or '')[:3500])}",
                     [[ui.B("Открыть обращение", f"s:view:{tid}", icon="chat", style="primary"), ui.home_btn("Меню")]])
-    await sync_admin_cards("ticket", tid, f"{E('ok')} Обращение #{tid}: ответ отправил {message.from_user.full_name}.")
+    await sync_admin_cards("ticket", tid, f"{E('ok')} Обращение #{tid}: ответ отправил администратор{owner.signature(message.from_user)}.")
     await ui.show(message, f"{ui.head('ok', 'ОТВЕТ ОТПРАВЛЕН')}\nОбращение <b>#{tid}</b>: пользователь получил ответ.", [[ui.B("К обращениям", "a:tick:0", icon="support", style="primary")]])
 
 

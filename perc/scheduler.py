@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from . import backup, config, duels, services, ui
+from . import backup, config, duels, owner, services, ui
 from .emoji import E
 from .util import esc
 
@@ -63,6 +63,8 @@ async def run() -> None:
     log.info("Планировщик запущен (проверка каждые %s с)", TICK_SECONDS)
     while True:
         for job in (topup_timer, duel_notices, backup.daily_backup):
+            if job is not backup.daily_backup and owner.paused():
+                continue
             try:
                 await job()
             except asyncio.CancelledError:

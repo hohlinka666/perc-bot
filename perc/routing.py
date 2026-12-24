@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import app, config, services, subs, ui
+from . import app, config, owner as own, services, subs, ui
 from .emoji import E
 from .util import esc
 
@@ -123,15 +123,31 @@ async def _fail(event, err: Exception | None, user_text: str) -> None:
 # ───────────────────────── единая охрана ─────────────────────────
 
 async def guard(fn: Handler, event, state, *, admin: bool, public: bool, keep: bool = False,
-                is_cb: bool | None = None, upsert: bool = True) -> None:
+                is_cb: bool | None = None, upsert: bool = True, owner: bool = False, top: bool = False,
+                paused_ok: bool = False) -> None:
     is_cb = _is_callback(event) if is_cb is None else is_cb
     u = event.from_user
     uid = u.id
     if is_cb:
         ui.reset_answered()
+    token = own.set_actor(uid)
     try:
         if upsert:
             services.upsert_user(uid, u.username, u.full_name)
+        if not paused_ok and own.blocked(uid):
+            if state is not None:
+                await state.clear()
+            if is_cb:
+                return await ui.alert(event, own.PAUSED_TEXT)
+            return await ui.show(event, f"{E('clock')} {own.PAUSED_TEXT}")
+        if owner and not own.is_owner(uid):      # чужим панель владельца не показываем вовсе
+            if is_cb:
+                return await _stale_callback(event, state)
+            if state is not None:
+                await state.clear()
+            return await _fallback_message(event, state)
+        if top and not own.is_top(uid):
+            return await _deny(event, "Этот раздел вам недоступен.")
         if admin and not is_admin(uid):
             return await _deny(event, "Этот раздел доступен только администраторам.")
         if not public and not is_admin(uid):
@@ -158,6 +174,7 @@ async def guard(fn: Handler, event, state, *, admin: bool, public: bool, keep: b
         await _fail(event, exc, "Не удалось выполнить действие из-за внутренней ошибки. "
                                 "Попробуйте ещё раз или откройте главное меню. Мы уже получили отчёт об ошибке.")
     finally:
+        own.reset_actor(token)
         if is_cb and not ui.was_answered():
             try:
                 await event.answer()
@@ -167,12 +184,12 @@ async def guard(fn: Handler, event, state, *, admin: bool, public: bool, keep: b
 
 # ───────────────────────── декораторы ─────────────────────────
 
-def cb(pattern: str, *, admin: bool = False, public: bool = False, keep: bool = False):
+def cb(pattern: str, *, admin: bool = False, public: bool = False, keep: bool = False, owner: bool = False, top: bool = False):
     def deco(fn: Handler) -> Handler:
         route = CbRoute(re.compile(pattern), fn, admin, public, keep)
 
         async def handler(call, state):
-            await guard(fn, call, state, admin=admin, public=public, keep=keep, is_cb=True)
+            await guard(fn, call, state, admin=admin, public=public, keep=keep, is_cb=True, owner=owner, top=top)
 
         route.handler = handler
         CB_ROUTES.append(route)
@@ -180,12 +197,12 @@ def cb(pattern: str, *, admin: bool = False, public: bool = False, keep: bool = 
     return deco
 
 
-def cmd(*names: str, admin: bool = False, public: bool = False, upsert: bool = True):
+def cmd(*names: str, admin: bool = False, public: bool = False, upsert: bool = True, owner: bool = False, top: bool = False):
     def deco(fn: Handler) -> Handler:
         route = CmdRoute(names, fn, admin, public)
 
         async def handler(message, state):
-            await guard(fn, message, state, admin=admin, public=public, is_cb=False, upsert=upsert)
+            await guard(fn, message, state, admin=admin, public=public, is_cb=False, upsert=upsert, owner=owner, top=top)
 
         route.handler = handler
         CMD_ROUTES.append(route)
@@ -216,24 +233,41 @@ def pre_checkout(fn):
 def payment(fn: Handler) -> Handler:
     """Обработчик successful_payment. Деньги уже списаны, поэтому бан и подписки не проверяются — платёж зачисляется всегда."""
     async def handler(message, state):
-        await guard(fn, message, state, admin=False, public=True, is_cb=False)
+        await guard(fn, message, state, admin=False, public=True, is_cb=False, paused_ok=True)
 
     handler.__name__ = fn.__name__
     PAYMENT_ROUTES.append(handler)
     return fn
 
 
-def msg(state_name: str | None, *, admin: bool = False):
+def msg(state_name: str | None, *, admin: bool = False, owner: bool = False, top: bool = False):
     def deco(fn: Handler) -> Handler:
         route = MsgRoute(state_name, fn, admin)
 
         async def handler(message, state):
-            await guard(fn, message, state, admin=admin, public=False, is_cb=False)
+            await guard(fn, message, state, admin=admin, public=False, is_cb=False, owner=owner, top=top)
 
         route.handler = handler
         MSG_ROUTES.append(route)
         return fn
     return deco
+
+
+def _group_message(fn: Handler) -> Handler:
+    async def handler(message, state):
+        u = message.from_user
+        if u is not None and own.blocked(u.id):
+            return
+        await fn(message, state)
+    return handler
+
+
+def _group_callback(fn: Handler) -> Handler:
+    async def handler(call, state):
+        if own.blocked(call.from_user.id):
+            return await ui.alert(call, own.PAUSED_TEXT)
+        await fn(call, state)
+    return handler
 
 
 # ───────────────────────── подключение к aiogram ─────────────────────────
@@ -260,7 +294,7 @@ def install(dp) -> None:
 
     groups = F.chat.type.in_({"group", "supergroup"})
     for gf in GROUP_MSG_ROUTES:
-        router.message.register(gf, groups, F.text)
+        router.message.register(_group_message(gf), groups, F.text)
     router.message.register(fallback_message, private)
 
     def make_filter(p: re.Pattern):
@@ -272,7 +306,7 @@ def install(dp) -> None:
         router.callback_query.register(br.handler, make_filter(br.pattern))
 
     for pat, gfn in GROUP_CB_ROUTES:
-        router.callback_query.register(gfn, make_filter(pat))
+        router.callback_query.register(_group_callback(gfn), make_filter(pat))
 
     async def stale(call, state):
         await guard(_stale_callback, call, state, admin=False, public=True, is_cb=True)
@@ -302,7 +336,7 @@ async def _stale_callback(call, state) -> None:
 async def dispatch_callback(call, state) -> None:
     for pat, gfn in GROUP_CB_ROUTES:
         if pat.match(call.data or ""):
-            return await gfn(call, state)
+            return await _group_callback(gfn)(call, state)
     for br in CB_ROUTES:
         if br.pattern.match(call.data or ""):
             return await br.handler(call, state)
@@ -313,7 +347,7 @@ async def dispatch_message(message, state) -> None:
     text = message.text or ""
     if getattr(getattr(message, "chat", None), "type", "private") in ("group", "supergroup"):
         for gf in GROUP_MSG_ROUTES:
-            await gf(message, state)
+            await _group_message(gf)(message, state)
         return
     if text.startswith("/"):
         name = text[1:].split()[0].split("@")[0].lower()

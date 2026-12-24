@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from perc import app, config, db, emoji, routing, scheduler
+from perc import app, config, db, emoji, owner, routing, scheduler
 
 
 async def main() -> None:
@@ -27,6 +27,9 @@ async def main() -> None:
     me = await bot.get_me()
     app.set_bot(bot, me.username)
     db.init_db()
+    owner.load_admins()
+    if not config.OWNER_ID:
+        log.warning("OWNER_ID не задан — панель владельца отключена")
     emoji.set_enabled(config.PREMIUM_EMOJI)
     if config.PREMIUM_EMOJI:
         await emoji.load_pack(bot, config.CUSTOM_EMOJI_SET, config.CUSTOM_EMOJI_MAP_FILE)
@@ -43,12 +46,10 @@ async def main() -> None:
     await bot.set_my_commands([BotCommand(command="start", description="Профиль и главное меню"),
                                BotCommand(command="menu", description="Главное меню"),
                                BotCommand(command="help", description="Справка")])
-    for admin in config.ADMIN_IDS:
+    for admin in list(config.ADMIN_IDS):
         try:
-            await bot.set_my_commands(
-                [BotCommand(command="start", description="Профиль и главное меню"), BotCommand(command="admin", description="Админ-панель"),
-                 BotCommand(command="pay", description="Начислить/списать баланс"), BotCommand(command="backup", description="Копия базы данных"), BotCommand(command="restore", description="Восстановить базу из файла"), BotCommand(command="emojis", description="Состояние premium-эмодзи"),
-                 BotCommand(command="help", description="Справка")], scope=BotCommandScopeChat(chat_id=admin))
+            await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in owner.commands_for(admin)],
+                                      scope=BotCommandScopeChat(chat_id=admin))
         except Exception as exc:  # noqa: BLE001
             log.warning("Не удалось задать команды админу %s: %s", admin, exc)
 

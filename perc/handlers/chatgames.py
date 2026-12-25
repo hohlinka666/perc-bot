@@ -93,6 +93,10 @@ def parse(text: str, bot_username: str = "") -> tuple[str, list[str]] | None:
         return "chatid", []
     words = t.split(" ")
     head, rest = words[0], words[1:]
+    from . import minigames          # здесь, чтобы не было циклического импорта
+    extra = minigames.parse(words)
+    if extra:
+        return extra
     if head in _ROULETTE and len(rest) <= 1:
         n = None
         if rest:
@@ -236,11 +240,12 @@ async def on_group_message(message, state=None) -> None:
                 await reply(message, f"ID этого чата: <code>{c.id}</code>\nusername: {('@' + esc(c.username)) if c.username else '—'}\n"
                                      "Добавьте его в <code>GAME_CHAT</code> в .env, если чат без публичного username.")
             return
-        if name in ("roulette", "coin", "mines") and _cooldown(u.id):
+        if name in ("roulette", "coin", "mines", "case", "solo", "duel", "battle") and _cooldown(u.id):
             return
         if not await _admit(message):
             return
-        handler = {"profile": _profile, "balance": _balance, "top": _top, "rating": _rating, "help": _help,
+        from . import minigames
+        handler = {**minigames.HANDLERS, "profile": _profile, "balance": _balance, "top": _top, "rating": _rating, "help": _help,
                    "roulette": _roulette, "coin": _coin, "mines": _mines}[name]
         await handler(message, args)
     except services.ServiceError as exc:
@@ -322,7 +327,8 @@ async def _help(message, args) -> None:
         f"{E('fire')} <b>Минер 50</b> — поле 5×5 прямо в чате, открывайте клетки и вовремя забирайте выигрыш\n"
         f"{E('trophy')} <b>Топ</b> — кто выиграл больше всех алмазов · <b>Рейтинг</b> — турнирные игроки\n\n"
         f"{E('info')} Ставки — с баланса бота, выигрыш приходит <b>алмазами 💎</b> (<b>1 💎 = {fmt(casino.diamond_rate())} ₽</b> от выигрыша). "
-        "Пополнение, вывод и получение призов — в боте. Играйте ответственно."),
+        "Пополнение, вывод и получение призов — в боте. Играйте ответственно.\n\n"
+        f"{E('gift')} <b>кейсы</b> — кейсы и батлы · <b>игрычата</b> — мини-игры только для этого чата"),
         [[ui.B("Открыть бота", url=_bot_url(), icon="profile", style="primary")]])
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 
-from .. import app, config, emoji, owner, services, ui
+from .. import app, config, emoji, owner, roles, services, ui
 from ..emoji import E
 from ..routing import cb, cmd, msg
 from ..util import clip, d, dt, esc, money, parse_amount, parse_signed_amount, uname, user_label
@@ -20,7 +20,7 @@ def cancel(to: str = ADM_HOME):
 # ───────────────────────── уведомления админам и синхронизация карточек ─────────────────────────
 
 async def notify_admins(kind: str, ref_id: int, text: str, rows) -> None:
-    for admin in config.ADMIN_IDS:
+    for admin in roles.recipients(roles.NOTICE_KINDS.get(kind)):
         sent = await ui.notify(admin, text, rows)
         if sent is not None:
             services.remember_admin_msg(kind, ref_id, sent.chat.id, sent.message_id)
@@ -223,7 +223,7 @@ async def admin_cmd(message, state):
 
 
 async def _admin_home(event) -> None:
-    from .. import duels, lfg, reviews, roulette, stars
+    from .. import duels, lfg, reviews, roulette, stars, wagers
     c = services.admin_counters()
     inbox = c["apps"] + c["teams"] + c["pay"]
     d = duels.ensure_today()
@@ -231,23 +231,29 @@ async def _admin_home(event) -> None:
                  else f"{E('sword')} 1v1: ежедневные турниры отключены")
     failed = reviews.count_reviews("failed")
     gifts_wait = stars.count_gifts("pending")
-    await ui.show(event, (
+    uid = event.from_user.id
+    hidden = {data for section, datas in (("tourney", ("a:tours:0", "a:duels", "a:wg")), ("casino", ("a:cs",)))
+              if not roles.allowed(section, uid) for data in datas}
+    text = (
         f"{ui.head('admin', 'АДМИН-ПАНЕЛЬ')}\n"
         f"{E('bell')} Ожидают решения: заявки на турниры <b>{c['apps']}</b> · команды <b>{c['teams']}</b> · платежи <b>{c['pay']}</b>\n"
         f"{E('support')} Обращений без ответа: <b>{c['tickets']}</b>\n{duel_line}\n"
         f"{E('megaphone')} Объявлений о наборе: <b>{lfg.count_posts('published')}</b>" + (f" · отзывов не доставлено: <b>{failed}</b>" if failed else "") +
-        "\n\nВыберите раздел:"),
-        [[ui.B("Входящие" + _badge(inbox), "a:inbox", icon="bell", style="primary"), ui.B("Турниры", "a:tours:0", icon="trophy", style="primary")],
+        "\n\nВыберите раздел:")
+    menu = [[ui.B("Входящие" + _badge(inbox), "a:inbox", icon="bell", style="primary"), ui.B("Турниры", "a:tours:0", icon="trophy", style="primary")],
          [ui.B("Турнир 1v1", "a:duels", icon="sword", style="primary"), ui.B("Команды", "a:teams:approved:0", icon="team", style="primary")],
          [ui.B("Пользователи", "a:users:0", icon="profile", style="primary"), ui.B("Баланс", "a:bal", icon="card", style="primary")],
          [ui.B("Реквизиты", "a:req", icon="wallet", style="primary"), ui.B("Поддержка" + _badge(c["tickets"]), "a:tick:0", icon="support", style="primary")],
          [ui.B("Звёзды и подарки" + _badge(gifts_wait), "a:sg", icon="star", style="primary"),
           ui.B("Казино" + _badge(roulette.count("pending")), "a:cs", icon="diamond", style="primary")],
-         [ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary"), ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
+         [ui.B("Дуэли на деньги" + _badge(len(wagers.admin_list(50))), "a:wg", icon="sword", style="primary"),
+          ui.B("Объявления", "a:lfg:0", icon="megaphone", style="primary")],
+         [ui.B("Отзывы" + _badge(failed), "a:rev:0", icon="star", style="primary")],
          [ui.B("Статистика", "a:stats", icon="chart"), ui.B("Рассылка", "a:bc", icon="megaphone")],
          *([[ui.B("Восстановить базу", "a:rst", icon="upload")]] if owner.is_top(event.from_user.id) else []),
          *([[ui.B("Панель владельца", "own:home", icon="crown", style="success")]] if owner.is_owner(event.from_user.id) else []),
-         [ui.home_btn("Профиль")]])
+         [ui.home_btn("Профиль")]]
+    await ui.show(event, text, [[b for b in line if b.data not in hidden] for line in menu])
 
 
 @cb(r"^a:inbox$", admin=True)

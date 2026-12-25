@@ -63,6 +63,7 @@ async def hub(call, state):
         + (f"\n{E('warn')} У вас есть незавершённая игра в «Минёр»" if mn else "") +
         f"\n\n{E('info')} Ставки в «Орле и решке» и «Минёре» — с баланса бота, от {fmt(lo)} до {fmt(hi)} ₽, а выигрыш приходит <b>алмазами 💎</b>, не рублями. Играйте ответственно."),
         _claim_rows(uid) + [[ui.B("Рулетка · алмазы", "rl:home", icon="diamond", style="success")],
+         [ui.B("Кейсы", "ks:home", icon="gift", style="success")],
          [ui.B("Орёл и решка", "cf:home", icon="money", style="primary"), ui.B("Минёр" + (" ▶" if mn else ""), "mn:home", icon="fire", style="primary")],
          [ui.B("Баланс", "b:home", icon="card"), ui.home_btn("Меню")]])
 
@@ -278,6 +279,12 @@ def _stat_line(game: str, title: str, icon: str) -> str:
             f"(≈ {money(s['paid_today'])}) · доход казино <b>{money(s['profit_today'])}</b> (всего {money(s['profit_total'])})")
 
 
+@cb(r"^a:cs:t:(cases|minigames)$", admin=True)
+async def adm_toggle_extra(call, state):
+    casino.toggle(call.data.split(":")[3])
+    await adm_hub(call, state)
+
+
 @cb(r"^a:cs$", admin=True)
 async def adm_hub(call, state):
     await state.clear()
@@ -295,6 +302,8 @@ async def adm_hub(call, state):
          [ui.B("Орёл и решка", "a:cf", icon="money", style="primary"), ui.B("Минёр", "a:mn", icon="fire", style="primary")],
          [ui.B("Шанс игроку", "a:cu", icon="profile", style="primary"), ui.B("Лимиты ставок", "a:cl", icon="card", style="primary")],
          [ui.B("Курс алмаза", "a:cr", icon="diamond", style="primary")],
+         [ui.B(f"Кейсы: {'вкл' if casino.is_enabled('cases') else 'выкл'}", "a:cs:t:cases", icon="gift"),
+          ui.B(f"Игры чата: {'вкл' if casino.is_enabled('minigames') else 'выкл'}", "a:cs:t:minigames", icon="diamond")],
          [ui.back_btn(ADM_HOME, "Админ-панель")]])
 
 
@@ -402,7 +411,7 @@ _editor("a:cr", "adm:cs_rate", "КУРС АЛМАЗА",
 
 def _kind_global(kind: str) -> float:
     return {"free": lambda: roulette.win_chance("free"), "paid": lambda: roulette.win_chance("paid"),
-            "coin": casino.coin_chance, "mines": casino.mines_luck}[kind]()
+            "coin": casino.coin_chance, "mines": casino.mines_luck, "case": lambda: 100.0}[kind]()
 
 
 @cb(r"^a:cu$", admin=True)
@@ -423,7 +432,8 @@ async def adm_user_chance(call, state):
         "• <code>123456789 | плат | 100</code> — платная рулетка\n"
         "• <code>123456789 | орёл | 100</code> — орёл и решка\n"
         "• <code>123456789 | минёр | 150</code> — минёр (удача, 1–300)\n"
-        "• <code>123456789 | 100</code> — сразу на все игры, кроме минёра\n"
+        "• <code>123456789 | кейс | 200</code> — кейсы (удача, 1–1000: вес выигрышных выпадений ×2; в батлах не действует)\n"
+        "• <code>123456789 | 100</code> — сразу на все игры, кроме минёра и кейсов\n"
         "• <code>123456789 | сброс</code> — убрать всё; <code>123456789 | плат | сброс</code> — убрать одну игру\n"
         f"{E('info')} Игрок подкрутку не видит. Для проверки выдачи поставьте админу 100 в нужной игре. "
         "Дневной бюджет бесплатной рулетки продолжает ограничивать размер призов."),

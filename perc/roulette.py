@@ -477,7 +477,7 @@ def user_spins(uid: int, limit: int = 8):
 
 def user_day_summary(uid: int, limit: int = 7):
     """Итоги по дням: бесплатная/платные прокрутки и алмазы."""
-    return rows("""SELECT day, SUM(kind IN ('free','paid')) n, SUM(kind='paid') paid, SUM(kind IN ('coin','mines')) casino,
+    return rows("""SELECT day, SUM(kind IN ('free','paid')) n, SUM(kind='paid') paid, SUM(kind IN ('coin','mines','case','chat')) casino,
                           SUM(diamonds) total, GROUP_CONCAT(DISTINCT status) statuses FROM roulette_spins
                    WHERE user_id=? GROUP BY day ORDER BY day DESC LIMIT ?""", (uid, limit))
 

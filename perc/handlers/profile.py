@@ -17,6 +17,8 @@ _pending_team: dict[int, int] = {}
 _pending_lfg: dict[int, int] = {}
 # игрок пришёл из игрового чата (ссылка «Забрать приз»/«Открыть казино»): после проверки подписок открываем казино
 _pending_casino: set[int] = set()
+# пришёл из магазина пополнить баланс
+_pending_topup: set[int] = set()
 
 
 def menu_rows(uid: int):
@@ -29,7 +31,7 @@ def menu_rows(uid: int):
         [ui.B("Рефералы", "ref:home", icon="link", style="primary"), ui.B("История", "h:home:0", icon="history", style="primary")],
     ]
     rows.append([ui.B("Поддержка", "s:home", icon="support", style="primary"), ui.B("Отзывы", "rv:home", icon="star", style="primary")])
-    rows.append([ui.B("Казино", "cs:home", icon="diamond", style="success")])
+    rows.append([ui.B("Казино", "cs:home", icon="diamond", style="success"), ui.B("Дуэль на деньги", "wg:home", icon="sword", style="success")])
     if is_admin(uid):
         rows.append([ui.B("Админ-панель", "a:home", icon="admin", style="success")])
     return rows
@@ -92,6 +94,12 @@ async def _after_subscription(event) -> None:
         from .lfg import show_post
         if await show_post(event, pid, adopt=True):
             return
+    if uid in _pending_topup:
+        _pending_topup.discard(uid)
+        await open_home(event, adopt=True)
+        await ui.notify(uid, f"{ui.head('card', 'ПОПОЛНЕНИЕ')}\n{E('info')} Баланс общий с магазином алмазов.",
+                        [[ui.B("Пополнить баланс", "b:home", icon="card", style="success")]])
+        return
     if uid in _pending_casino:
         _pending_casino.discard(uid)
         from .casino import hub
@@ -118,6 +126,8 @@ async def start(message, state):
             team_id = int(payload[4:])
         elif payload.startswith("lfg") and payload[3:].isdigit():
             _pending_lfg[uid] = int(payload[3:])
+        elif payload == "topup":
+            _pending_topup.add(uid)
         elif payload == "casino":
             _pending_casino.add(uid)
     _, is_new = services.upsert_user(uid, message.from_user.username, message.from_user.full_name, ref)

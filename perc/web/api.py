@@ -13,7 +13,7 @@ from typing import Any
 from aiohttp import web
 
 from .. import app as appmod
-from .. import casino, config, duels, owner, roulette, services, stars, subs, ui
+from .. import casino, config, duels, owner, roles, roulette, services, stars, subs, ui
 from ..services import ServiceError
 from . import auth
 
@@ -75,6 +75,11 @@ def uid_of(request: web.Request) -> int:
 def need_admin(request: web.Request) -> int:
     if not request["admin"]:
         raise web.HTTPForbidden(text=json.dumps({"ok": False, "error": "Только для администраторов."}, ensure_ascii=False),
+                                content_type="application/json")
+    section = ("casino" if request.path.startswith(("/api/admin/casino", "/api/admin/prizes")) else
+               "tourney" if request.path.startswith(("/api/admin/tournaments", "/api/admin/apps")) else None)
+    if not roles.allowed(section, request["uid"]):
+        raise web.HTTPForbidden(text=json.dumps({"ok": False, "error": "Этим разделом управляет другой администратор."}, ensure_ascii=False),
                                 content_type="application/json")
     return request["uid"]
 

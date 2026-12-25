@@ -7,6 +7,29 @@ import logging
 from perc import app, config, db, emoji, owner, routing, scheduler
 
 
+async def start_shop(log):
+    """Второй бот (магазин алмазов) в том же процессе и на той же базе. Его сбой не мешает основному."""
+    if not config.SHOP_BOT_TOKEN:
+        log.info("Магазин алмазов выключен: задайте SHOP_BOT_TOKEN")
+        return None
+    from aiogram import Bot, Dispatcher
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from perc import shop, shopbot
+    try:
+        bot = Bot(config.SHOP_BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
+        me = await bot.get_me()
+    except Exception as exc:  # noqa: BLE001
+        log.error("Магазин не запущен (проверьте SHOP_BOT_TOKEN): %s", type(exc).__name__)
+        return None
+    shop.bot = bot
+    dp = Dispatcher(storage=MemoryStorage())
+    dp.include_router(shopbot.build_router())
+    log.info("Магазин @%s запущен", me.username)
+    return asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+
+
 async def main() -> None:
     from aiogram import Bot, Dispatcher
     from aiogram.client.default import DefaultBotProperties
@@ -67,6 +90,7 @@ async def main() -> None:
     log.info("PERC BOT @%s запущен", me.username)
     log.info("Сборка: оплата звёздами и подарки/NFT — включены (модуль perc.stars загружен: %s)", bool(routing.PAYMENT_ROUTES))
     job = asyncio.create_task(scheduler.run())
+    shop_job = await start_shop(log)
     web_runner = None
     if config.WEBAPP_URL:
         if not config.WEBAPP_URL.startswith("https://"):
@@ -85,6 +109,8 @@ async def main() -> None:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         job.cancel()
+        if shop_job is not None:
+            shop_job.cancel()
         if web_runner is not None:
             await web_runner.cleanup()
 

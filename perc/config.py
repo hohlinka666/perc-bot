@@ -43,7 +43,14 @@ ADMIN_IDS: set[int] = _parse_ids(os.getenv("ADMIN_IDS", ""))
 OWNER_ID: int = next(iter(_parse_ids(os.getenv("OWNER_ID", ""))), 0)
 if OWNER_ID:
     ADMIN_IDS.add(OWNER_ID)
+# Главные админы разделов (можно несколько через запятую). Пусто — разделом управляют все админы.
+CASINO_ADMIN_IDS: set[int] = _parse_ids(os.getenv("CASINO_ADMIN_ID", ""))
+TOURNEY_ADMIN_IDS: set[int] = _parse_ids(os.getenv("TOURNEY_ADMIN_ID", ""))
+SHOP_ADMIN_IDS: set[int] = _parse_ids(os.getenv("SHOP_ADMIN_ID", ""))
+ADMIN_IDS |= CASINO_ADMIN_IDS | TOURNEY_ADMIN_IDS      # главные по казино и турнирам — тоже админы основного бота
 ENV_ADMIN_IDS = frozenset(ADMIN_IDS)
+# Бот-магазин алмазов: токен второго бота из @BotFather. Пусто — магазин выключен.
+SHOP_BOT_TOKEN = os.getenv("SHOP_BOT_TOKEN", "").strip()
 
 CHANNEL = os.getenv("CHANNEL", "@moveperc").strip()
 CHAT = os.getenv("CHAT", "@percmlbbchat").strip()

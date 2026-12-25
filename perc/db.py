@@ -138,6 +138,13 @@ CREATE TABLE IF NOT EXISTS crypto_payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, status TEXT, invoice_id INTEGER, pay_url TEXT,
   proof_text TEXT, proof_file TEXT, created_at TEXT, decided_at TEXT, decided_by INTEGER
 );
+CREATE TABLE IF NOT EXISTS shop_items(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, price REAL, active INTEGER DEFAULT 1, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS shop_orders(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, price REAL, game_id TEXT, server_id TEXT,
+  status TEXT DEFAULT 'new', note TEXT, admin_id INTEGER, created_at TEXT, decided_at TEXT
+);
 CREATE TABLE IF NOT EXISTS owner_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, created_at TEXT
 );
@@ -171,6 +178,12 @@ CREATE TABLE IF NOT EXISTS roulette_spins(
 CREATE TABLE IF NOT EXISTS casino_games(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, game TEXT NOT NULL, bet REAL NOT NULL,
   status TEXT DEFAULT 'active', payout REAL DEFAULT 0, state TEXT, created_at TEXT, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wagers(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, opp_id INTEGER, stake REAL, fee_pct REAL DEFAULT 0,
+  status TEXT DEFAULT 'open', creator_nick TEXT, opp_nick TEXT, judge_id INTEGER, winner_id INTEGER,
+  creator_ready INTEGER DEFAULT 0, opp_ready INTEGER DEFAULT 0, payout REAL DEFAULT 0, note TEXT,
+  created_at TEXT, matched_at TEXT, judged_at TEXT, finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS reviews(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, anonymous INTEGER DEFAULT 0,
@@ -225,6 +238,7 @@ INDEXES = [
     "DROP INDEX IF EXISTS ux_roulette_user_day",          # раньше была одна прокрутка в сутки, теперь есть платные
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_roulette_free_day ON roulette_spins(user_id, day) WHERE kind='free'",
     "CREATE INDEX IF NOT EXISTS ix_roulette_batch ON roulette_spins(batch)",
+    "CREATE INDEX IF NOT EXISTS ix_wagers_status ON wagers(status, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_roulette_day ON roulette_spins(day, status)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_casino_active ON casino_games(user_id, game) WHERE status='active'",
     "CREATE INDEX IF NOT EXISTS ix_casino_game ON casino_games(game, created_at)",

@@ -68,12 +68,39 @@ async def crypto_check() -> int:
     return len(paid)
 
 
+async def chat_games_expire() -> int:
+    """Возвращает ставки за вызовы без соперника и зависшие броски."""
+    from . import minigames
+    n = 0
+    for g in minigames.expired():
+        back = minigames.refund(g["id"])
+        for uid, amount in back:
+            await ui.notify(uid, f"Игра в чате не состоялась — ставка {amount:g} ₽ возвращена на баланс.")
+        n += bool(back)
+    return n
+
+
+async def wagers_expire() -> int:
+    """Дуэли на деньги: вызовы без соперника и матчи без судьи отменяются, ставки возвращаются."""
+    from . import wagers
+    n = 0
+    for w in wagers.expire():
+        n += 1
+        why = "Соперник не нашёлся" if w["status"] == "open" else "Судья не пришёл вовремя"
+        title = f"#{w['id']}"
+        for uid in (w["creator_id"], w["opp_id"]):
+            if uid:
+                await ui.notify(uid, f"{ui.head('sword', 'ДУЭЛЬ ОТМЕНЕНА', title)}\n{E('card')} {why}: ставка {wagers.fmt(w['stake'])} ₽ вернулась на баланс.",
+                                [[ui.B("Дуэли", "wg:home", icon="sword", style="primary")]])
+    return n
+
+
 async def run() -> None:
     """Бесконечный цикл; ошибка одной задачи не останавливает остальные."""
     log.info("Планировщик запущен (проверка каждые %s с)", TICK_SECONDS)
     while True:
-        for job in (topup_timer, duel_notices, backup.daily_backup, crypto_check):
-            if job not in (backup.daily_backup, crypto_check) and owner.paused():
+        for job in (topup_timer, duel_notices, backup.daily_backup, crypto_check, chat_games_expire, wagers_expire):
+            if job not in (backup.daily_backup, crypto_check, chat_games_expire, wagers_expire) and owner.paused():
                 continue
             try:
                 await job()

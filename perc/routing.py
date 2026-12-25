@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import app, config, owner as own, services, subs, ui
+from . import app, config, owner as own, roles, services, subs, ui
 from .emoji import E
 from .util import esc
 
@@ -150,6 +150,8 @@ async def guard(fn: Handler, event, state, *, admin: bool, public: bool, keep: b
             return await _deny(event, "Этот раздел вам недоступен.")
         if admin and not is_admin(uid):
             return await _deny(event, "Этот раздел доступен только администраторам.")
+        if admin and not roles.allowed(roles.section_of(fn), uid):
+            return await _deny(event, "Этим разделом управляет другой администратор.")
         if not public and not is_admin(uid):
             if services.is_banned(uid):
                 return await _deny(event, "Ваш аккаунт ограничен администрацией PERC. "

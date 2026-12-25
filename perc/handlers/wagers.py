@@ -189,7 +189,7 @@ def _admin_card(w) -> str:
         ready = (f"\n{E('ok') if w['creator_ready'] else E('clock')} {esc(w['creator_nick'])}: {'готов' if w['creator_ready'] else 'не отметился'}"
                  f"\n{E('ok') if w['opp_ready'] else E('clock')} {esc(w['opp_nick'])}: {'готов' if w['opp_ready'] else 'не отметился'}")
     judge = f"\n{E('admin')} Судья: {_who(w['judge_id'])}" if w["judge_id"] else ""
-    return (f"{ui.head('sword', f'ДУЭЛЬ НА ДЕНЬГИ #{w['id']}', st)}\n"
+    return (f"{ui.head('sword', 'ДУЭЛЬ НА ДЕНЬГИ #' + str(w['id']), st)}\n"
             f"{E('team')} {_who(w['creator_id'], w['creator_nick'])}\n{E('team')} {_who(w['opp_id'], w['opp_nick'])}\n"
             f"{_terms(w['stake'], w['fee_pct'])}{judge}{ready}")
 
@@ -202,10 +202,10 @@ async def join_apply(call, state):
         return await _ask_nick(call, state, act="join", wid=int(call.data.split(":")[2]))
     w = wg.join(int(call.data.split(":")[2]), uid, nick)
     await state.clear()
-    await ui.show(call, (f"{ui.head('ok', 'ВЫЗОВ ПРИНЯТ', f'#{w['id']}')}\n{E('team')} Соперник: <b>{esc(w['creator_nick'])}</b>\n"
+    await ui.show(call, (f"{ui.head('ok', 'ВЫЗОВ ПРИНЯТ', '#' + str(w['id']))}\n{E('team')} Соперник: <b>{esc(w['creator_nick'])}</b>\n"
                          f"{_terms(w['stake'], w['fee_pct'])}\n\n{E('clock')} Зовём судью-админа. Как только он возьмёт матч, бот пришлёт сюда сообщение."),
                   [[ui.B("Мой матч", f"wg:v:{w['id']}", icon="sword", style="primary")]])
-    await ui.notify(w["creator_id"], (f"{ui.head('sword', 'СОПЕРНИК НАЙДЕН', f'#{w['id']}')}\n{E('team')} Против вас: <b>{esc(w['opp_nick'])}</b>\n"
+    await ui.notify(w["creator_id"], (f"{ui.head('sword', 'СОПЕРНИК НАЙДЕН', '#' + str(w['id']))}\n{E('team')} Против вас: <b>{esc(w['opp_nick'])}</b>\n"
                                       f"{E('clock')} Ждём судью-админа. Оставайтесь на связи."),
                     [[ui.B("Мой матч", f"wg:v:{w['id']}", icon="sword", style="primary")]])
     await notify_admins("wager", w["id"], f"{_admin_card(w)}\n\n{E('warn')} Нужен судья: возьмите матч в течение {wg.JUDGE_TTL // 60} минут, иначе ставки вернутся.",
@@ -220,7 +220,7 @@ async def view(call, state):
         raise services.ServiceError("Матч не найден.")
     me_ready = w["creator_ready"] if uid == w["creator_id"] else w["opp_ready"]
     opp = _other(w, uid)
-    lines = [f"{ui.head('sword', f'МАТЧ #{w['id']}', STATUS[w['status']])}", _terms(w["stake"], w["fee_pct"])]
+    lines = [f"{ui.head('sword', 'МАТЧ #' + str(w['id']), STATUS[w['status']])}", _terms(w["stake"], w["fee_pct"])]
     if opp:
         lines.append(f"{E('team')} Соперник: <b>{esc(_nick_of(w, opp))}</b>")
     if w["judge_id"]:
@@ -339,7 +339,7 @@ async def adm_take(call, state):
     await sync_admin_cards("wager", w["id"], f"{E('ok')} Дуэль #{w['id']}: матч взял {user_label(admin) if admin else call.from_user.id}.",
                            skip=(call.message.chat.id, call.message.message_id) if call.message else None)
     for uid in (w["creator_id"], w["opp_id"]):
-        await ui.notify(uid, (f"{ui.head('sword', 'СУДЬЯ НАЗНАЧЕН', f'#{w['id']}')}\n{E('admin')} Матч ведёт админ PERC. Он пришлёт комнату в этот чат — "
+        await ui.notify(uid, (f"{ui.head('sword', 'СУДЬЯ НАЗНАЧЕН', '#' + str(w['id']))}\n{E('admin')} Матч ведёт админ PERC. Он пришлёт комнату в этот чат — "
                               f"зайдите в Mobile Legends и нажмите «Я готов».\n{_terms(w['stake'], w['fee_pct'])}"),
                         [[ui.B("Мой матч", f"wg:v:{w['id']}", icon="sword", style="primary")]])
 

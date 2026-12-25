@@ -35,7 +35,7 @@ async def main() -> None:
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
     from aiogram.fsm.storage.memory import MemoryStorage
-    from aiogram.types import BotCommand, BotCommandScopeChat
+    from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeChat
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("perc")
@@ -69,6 +69,9 @@ async def main() -> None:
     await bot.set_my_commands([BotCommand(command="start", description="Профиль и главное меню"),
                                BotCommand(command="menu", description="Главное меню"),
                                BotCommand(command="help", description="Справка")])
+    await bot.set_my_commands([BotCommand(command="menu", description="Мой профиль"),
+                               BotCommand(command="help", description="Команды и игры чата")],
+                              scope=BotCommandScopeAllGroupChats())
     for admin in list(config.ADMIN_IDS):
         try:
             await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in owner.commands_for(admin)],
